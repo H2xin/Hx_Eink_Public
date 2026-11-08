@@ -7,7 +7,7 @@ extern const char index_html_start[] asm("_binary_index_html_start");
 extern const char app_js_start[] asm("_binary_app_js_start");
 extern const char image_js_start[] asm("_binary_image_js_start");
 
-/* HTTP 任务独占 16KiB 输出和 2KiB 压缩输入缓冲，不分配整帧内存。 */
+/* HTTP 任务独占 16KiB 输出和 8KiB 压缩输入缓冲，不分配整帧内存。 */
 static uint8_t upload_buffer[IMAGE_RECEIVE_BYTES];
 static uint8_t compressed_buffer[HTTP_COMPRESSED_BYTES];
 
@@ -17,6 +17,10 @@ static esp_err_t HTTP_Receive_Image(httpd_req_t *request, bool compressed, http_
 static esp_err_t HTTP_Write_Block(http_image_decoder_t *decoder, http_upload_times_t *times);
 static esp_err_t HTTP_Decode_Image(http_image_decoder_t *decoder, const uint8_t *input,
 	size_t length, http_upload_times_t *times);
+static int HTTP_Read_Chunk(httpd_req_t *request, uint8_t *destination, size_t length,
+	http_upload_times_t *times);
+static esp_err_t HTTP_Send_Transfer_Result(httpd_req_t *request, const char *status,
+	const char *message, const http_upload_times_t *times, TickType_t started, TickType_t erase_ticks);
 
 /**
  * @brief 在 HTTP 服务任务中返回图片选择和预览网页。
@@ -124,17 +128,49 @@ static esp_err_t HTTP_Upload_callback(httpd_req_t *request)
 	{
 		return HTTP_Upload_Reject(request, "500 Internal Server Error", "写入图片保存标记失败");
 	}
-	unsigned total_ms = (xTaskGetTickCount() - started) * portTICK_PERIOD_MS;
-	unsigned erase_ms = erase_ticks * portTICK_PERIOD_MS;
-	unsigned receive_ms = times.receive_ticks * portTICK_PERIOD_MS;
-	unsigned write_ms = times.write_ticks * portTICK_PERIOD_MS;
-	ESP_LOGI(TAG, "图片接收保存：%u/%u 字节，总计 %u ms，擦除 %u ms，接收 %u ms，写入 %u ms",
-		(unsigned)request->content_len, (unsigned)EINK_FRAME_BYTES, total_ms, erase_ms, receive_ms, write_ms);
-	char response[256];
-	snprintf(response, sizeof(response),
-		"{\"message\":\"图片已保存，正在准备刷新\",\"bytes\":%u,\"total_ms\":%u,\"erase_ms\":%u,\"receive_ms\":%u,\"write_ms\":%u}",
-		(unsigned)request->content_len, total_ms, erase_ms, receive_ms, write_ms);
-	return HTTP_Send_JSON(request, "202 Accepted", response);
+	return HTTP_Send_Transfer_Result(request, "202 Accepted", "图片已保存，正在准备刷新",
+		&times, started, erase_ticks);
+}
+
+/**
+ * @brief 接收并丢弃同一份传输数据，测量接收速度，不操作图片分区或显示任务。
+ */
+static esp_err_t HTTP_Transfer_Test_callback(httpd_req_t *request)
+{
+	if (request->content_len == 0 || request->content_len > EINK_FRAME_BYTES)
+	{
+		return HTTP_Upload_Reject(request, "400 Bad Request", "测速数据长度无效");
+	}
+	image_status_t image_status;
+	IMAGE_Get_Status(&image_status);
+	if (image_status.state == IMAGE_STATE_RECEIVING || image_status.state == IMAGE_STATE_QUEUED ||
+		image_status.state == IMAGE_STATE_REFRESHING)
+	{
+		return HTTP_Upload_Reject(request, "409 Conflict", "请等待当前图片处理完成后再测速");
+	}
+
+	const TickType_t started = xTaskGetTickCount();
+	http_upload_times_t times = {0};
+	size_t remaining = request->content_len;
+	while (remaining > 0)
+	{
+		size_t chunk = sizeof(compressed_buffer);
+		if (chunk > remaining)
+		{
+			chunk = remaining;
+		}
+		int received = HTTP_Read_Chunk(request, compressed_buffer, chunk, &times);
+		if (received == HTTPD_SOCK_ERR_TIMEOUT)
+		{
+			return HTTP_Upload_Reject(request, "408 Request Timeout", "传输测速接收超时");
+		}
+		if (received <= 0)
+		{
+			return HTTP_Upload_Reject(request, "400 Bad Request", "传输测速连接中断");
+		}
+		remaining -= received;
+	}
+	return HTTP_Send_Transfer_Result(request, "200 OK", "传输测速完成", &times, started, 0);
 }
 
 /**
@@ -148,6 +184,7 @@ void HTTP_Server_Init(void)
 	httpd_handle_t server = NULL;
 	httpd_config_t config = HTTPD_DEFAULT_CONFIG(); // 沿用 SDK 的任务栈和连接配置
 	config.server_port = 80; // 浏览器直接输入 IP 时使用的 HTTP 端口
+	config.recv_wait_timeout = 15; // 单次接收最多等待 15 秒，允许手机发送过程短暂停顿
 
 	esp_err_t ret = httpd_start(&server, &config);
 	if (ret != ESP_OK)
@@ -163,6 +200,7 @@ void HTTP_Server_Init(void)
 		{.uri = "/image.js", .method = HTTP_GET, .handler = HTTP_Script_callback, .user_ctx = (void *)image_js_start},
 		{.uri = "/api/status", .method = HTTP_GET, .handler = HTTP_Status_callback},
 		{.uri = "/api/image", .method = HTTP_POST, .handler = HTTP_Upload_callback},
+		{.uri = "/api/transfer-test", .method = HTTP_POST, .handler = HTTP_Transfer_Test_callback},
 	};
 	for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++)
 	{
@@ -175,7 +213,90 @@ void HTTP_Server_Init(void)
 		}
 	}
 
-	ESP_LOGI(TAG, "HTTP 服务已启动：http://192.168.4.1");
+	ESP_LOGI(TAG, "HTTP 服务已启动：http://192.168.4.1，单次接收等待 %u 秒", (unsigned)config.recv_wait_timeout);
+}
+
+/**
+ * @brief 读取一段 HTTP 请求体，统计实际字节和等待，失败时记录停止位置。
+ *
+ * @param[in] request 当前传输请求。
+ * @param[out] destination HTTP 任务独占的接收缓冲区。
+ * @param[in] length 本次最多读取的字节数。
+ * @param[in,out] times 当前传输的接收耗时和等待分布。
+ * @return HTTP 接收到的字节数，或 SDK 接收错误。
+ */
+static int HTTP_Read_Chunk(httpd_req_t *request, uint8_t *destination, size_t length,
+	http_upload_times_t *times)
+{
+	TickType_t started = xTaskGetTickCount();
+	int received = httpd_req_recv(request, (char *)destination, length);
+	TickType_t waited = xTaskGetTickCount() - started;
+	times->receive_ticks += waited;
+	times->receive_calls++;
+	if (waited > times->max_receive_ticks)
+	{
+		times->max_receive_ticks = waited;
+	}
+	if (waited >= pdMS_TO_TICKS(50))
+	{
+		times->slow_receive_calls++;
+	}
+	if (received > 0)
+	{
+		times->received_bytes += received;
+	}
+	else
+	{
+		const char *reason = "连接中断";
+		if (received == HTTPD_SOCK_ERR_TIMEOUT)
+		{
+			reason = "等待超时";
+		}
+		ESP_LOGW(TAG, "%s 接收停止：%s，已接收 %u/%u 字节，本次等待 %u ms，累计接收等待 %u ms，SDK 返回 %d",
+			request->uri, reason, (unsigned)times->received_bytes, (unsigned)request->content_len,
+			(unsigned)(waited * portTICK_PERIOD_MS), (unsigned)(times->receive_ticks * portTICK_PERIOD_MS), received);
+	}
+	return received;
+}
+
+/**
+ * @brief 返回上传或纯接收测速的统一统计，记录当前 TCP 定时周期供复测核对。
+ *
+ * @param[in] request 当前传输请求。
+ * @param[in] status HTTP 响应状态。
+ * @param[in] message 当前业务完成提示。
+ * @param[in] times 接收与写入的统计。
+ * @param[in] started 开始接收本次业务时的系统 tick。
+ * @param[in] erase_ticks 擦除耗时，纯接收测速传入 0。
+ * @return HTTP 响应发送结果。
+ */
+static esp_err_t HTTP_Send_Transfer_Result(httpd_req_t *request, const char *status,
+	const char *message, const http_upload_times_t *times, TickType_t started, TickType_t erase_ticks)
+{
+	unsigned total_ms = (xTaskGetTickCount() - started) * portTICK_PERIOD_MS;
+	unsigned erase_ms = erase_ticks * portTICK_PERIOD_MS;
+	unsigned receive_ms = times->receive_ticks * portTICK_PERIOD_MS;
+	unsigned write_ms = times->write_ticks * portTICK_PERIOD_MS;
+	unsigned max_wait_ms = times->max_receive_ticks * portTICK_PERIOD_MS;
+	/* 只有一个接入设备时，信号强度才能明确对应当前上传者。 */
+	wifi_sta_list_t stations;
+	char rssi[16] = "null";
+	if (esp_wifi_ap_get_sta_list(&stations) == ESP_OK && stations.num == 1)
+	{
+		snprintf(rssi, sizeof(rssi), "%d", stations.sta[0].rssi);
+	}
+	ESP_LOGI(TAG, "%s：传输接收 %u 字节，总计 %u ms，擦除 %u ms，接收 %u ms，写入 %u ms",
+		message, (unsigned)times->received_bytes, total_ms, erase_ms, receive_ms, write_ms);
+	ESP_LOGI(TAG, "接收诊断：%u 次，最长等待 %u ms，超过 50ms 共 %u 次，RSSI=%s dBm，TCP 周期=%d ms",
+		(unsigned)times->receive_calls, max_wait_ms, (unsigned)times->slow_receive_calls, rssi,
+		CONFIG_LWIP_TCP_TMR_INTERVAL);
+	char response[384];
+	snprintf(response, sizeof(response),
+		"{\"message\":\"%s\",\"bytes\":%u,\"total_ms\":%u,\"erase_ms\":%u,\"receive_ms\":%u,\"write_ms\":%u,\"recv_calls\":%u,\"max_wait_ms\":%u,\"slow_recvs\":%u,\"rssi\":%s,\"tcp_timer_ms\":%d}",
+		message, (unsigned)request->content_len, total_ms, erase_ms, receive_ms, write_ms,
+		(unsigned)times->receive_calls, max_wait_ms, (unsigned)times->slow_receive_calls, rssi,
+		CONFIG_LWIP_TCP_TMR_INTERVAL);
+	return HTTP_Send_JSON(request, status, response);
 }
 
 /**
@@ -203,9 +324,7 @@ static esp_err_t HTTP_Receive_Image(httpd_req_t *request, bool compressed, http_
 		{
 			chunk = remaining;
 		}
-		TickType_t started = xTaskGetTickCount();
-		int received = httpd_req_recv(request, (char *)destination, chunk);
-		times->receive_ticks += xTaskGetTickCount() - started;
+		int received = HTTP_Read_Chunk(request, destination, chunk, times);
 		if (received <= 0)
 		{
 			esp_err_t error = ESP_FAIL;

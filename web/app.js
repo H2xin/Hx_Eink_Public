@@ -14,6 +14,7 @@ const contrastInput = document.querySelector('#contrast');
 const saturationInput = document.querySelector('#saturation');
 const resetTonesButton = document.querySelector('#reset-tones');
 const confirmButton = document.querySelector('#confirm');
+const transferTestButton = document.querySelector('#transfer-test');
 const retryButton = document.querySelector('#retry');
 const originalCanvas = document.querySelector('#original');
 const previewCanvas = document.querySelector('#preview');
@@ -58,7 +59,9 @@ function updateControls() {
 	}
 	ditherStrengthInput.disabled = sourceImage === null || editing || ditherInput.checked === false;
 	confirmButton.disabled = imageCodes === null || connected === false || deviceBusy || editing || statusRequest !== null;
-	retryButton.disabled = uploading || statusRequest !== null;
+	transferTestButton.disabled = confirmButton.disabled;
+	// 后台轮询保持按钮外观稳定，重复查询由 requestStatus 的入口拦截。
+	retryButton.disabled = uploading;
 }
 
 function showMessage(text, error = false) {
@@ -441,7 +444,8 @@ async function requestStatus() {
 	}
 }
 
-confirmButton.addEventListener('click', () => {
+// 测速与正常上传使用同一份无损编码数据，仅切换接收端的处理路径。
+function sendImage(testOnly) {
 	const encoded = encodeFrame(packFrame(imageCodes));
 	const payload = encoded.payload;
 	const started = performance.now();
@@ -449,22 +453,35 @@ confirmButton.addEventListener('click', () => {
 	clearTimeout(pollTimer);
 	uploading = true;
 	clearError();
-	setTransferState('传输中', 'busy', '正在向设备传输图片。');
+	if (testOnly === true) {
+		setTransferState('传输测速中', 'busy', '发送同一份数据，仅测接收速度。');
+	} else {
+		setTransferState('传输中', 'busy', '正在向设备传输图片。');
+	}
 	updateControls();
 	progress.hidden = false;
 	progress.value = 0;
 	showMessage('正在上传图片…');
 	const request = new XMLHttpRequest();
-	request.open('POST', '/api/image');
+	if (testOnly === true) {
+		request.open('POST', '/api/transfer-test');
+	} else {
+		request.open('POST', '/api/image');
+	}
 	request.setRequestHeader('Content-Type', encoded.type);
 	request.responseType = 'json';
 	request.timeout = 60000;
 	let dataSent = false;
 	const waitingForSave = () => {
 		dataSent = true;
-		progress.value = 100;
-		setTransferState('保存中', 'busy', '数据已发送，等待设备确认写入图片分区。');
-		showMessage('数据已发送，等待设备保存…');
+		progress.removeAttribute('value');
+		if (testOnly === true) {
+			setTransferState('等待测速结果', 'busy', '数据已发送，等待设备接收统计。');
+			showMessage('数据已发送，等待测速结果…');
+		} else {
+			setTransferState('保存中', 'busy', '数据已发送，等待设备确认写入图片分区。');
+			showMessage('数据已发送，等待设备保存…');
+		}
 	};
 	request.upload.onload = waitingForSave;
 	request.upload.onprogress = event => {
@@ -480,16 +497,39 @@ confirmButton.addEventListener('click', () => {
 	};
 	request.onload = () => {
 		uploading = false;
-		if (request.status === 202) {
+		if ((testOnly === false && request.status === 202) || (testOnly === true && request.status === 200)) {
 			const seconds = (performance.now() - started) / 1000;
-			timing.textContent = `传输 ${(payload.length / 1024).toFixed(1)} / ${(FRAME_BYTES / 1024).toFixed(1)} KiB，上传与保存共 ${seconds.toFixed(2)} 秒。`;
+			if (testOnly === true) {
+				timing.textContent = `传输测速 ${(payload.length / 1024).toFixed(1)} KiB，共 ${seconds.toFixed(2)} 秒。`;
+			} else {
+				timing.textContent = `传输 ${(payload.length / 1024).toFixed(1)} / ${(FRAME_BYTES / 1024).toFixed(1)} KiB，上传与保存共 ${seconds.toFixed(2)} 秒。`;
+			}
 			if (request.response && Number.isFinite(request.response.erase_ms) && Number.isFinite(request.response.write_ms)) {
 				timing.textContent += ` 设备接收 ${request.response.receive_ms}ms，擦除 ${request.response.erase_ms}ms，写入 ${request.response.write_ms}ms。`;
+				if (request.response.receive_ms > 0) {
+					const speed = payload.length * 1000 / request.response.receive_ms / 1024;
+					timing.textContent += ` 接收速度 ${speed.toFixed(1)} KiB/s。`;
+				}
+				if (Number.isFinite(request.response.max_wait_ms)) {
+					timing.textContent += ` 收包 ${request.response.recv_calls} 次，最长等待 ${request.response.max_wait_ms}ms，慢收包 ${request.response.slow_recvs} 次。`;
+				}
+				if (Number.isFinite(request.response.rssi)) {
+					timing.textContent += ` 信号 ${request.response.rssi}dBm。`;
+				}
+				if (Number.isFinite(request.response.tcp_timer_ms)) {
+					timing.textContent += ` TCP 周期 ${request.response.tcp_timer_ms}ms。`;
+				}
 			}
-			deviceBusy = true;
-			setTransferState('等待刷图', 'busy', '图片已保存，正在等待刷图任务开始。');
-			showMessage('图片已保存，正在准备刷新…');
-			requestStatus();
+			if (testOnly === true) {
+				progress.hidden = true;
+				setTransferState('测速完成', 'success', '仅接收数据，图片分区和屏幕未更新。');
+				showMessage('测速完成。可用“确认上传并刷新”对比同一份数据的正常上传耗时。');
+			} else {
+				deviceBusy = true;
+				setTransferState('等待刷图', 'busy', '图片已保存，正在等待刷图任务开始。');
+				showMessage('图片已保存，正在准备刷新…');
+				requestStatus();
+			}
 		} else {
 			let text = '上传失败，请重试。';
 			if (request.response && request.response.message) {
@@ -515,12 +555,18 @@ confirmButton.addEventListener('click', () => {
 		let title = '图片传输超时';
 		if (dataSent === true) {
 			title = '图片保存响应超时';
+			if (testOnly === true) {
+				title = '测速响应超时';
+			}
 		}
 		showTransferError(title, '上传请求超过 60 秒，无法确认设备处理结果。请保持供电，点击“重试连接”查询结果后再决定是否重传。', 'UPLOAD_TIMEOUT');
 		updateControls();
 	};
 	request.send(payload);
-});
+}
+
+confirmButton.addEventListener('click', () => sendImage(false));
+transferTestButton.addEventListener('click', () => sendImage(true));
 
 retryButton.addEventListener('click', () => {
 	if (uploading === false) {

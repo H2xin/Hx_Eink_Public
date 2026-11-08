@@ -5,8 +5,9 @@
 #include "bsp_image.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_wifi.h"
 
-#define HTTP_COMPRESSED_BYTES 2048
+#define HTTP_COMPRESSED_BYTES (8 * 1024)
 
 typedef struct
 {
@@ -20,8 +21,12 @@ typedef struct
 
 typedef struct
 {
+	size_t received_bytes; // 本次实际接收的传输字节数，压缩帧按压缩后大小计数
 	TickType_t receive_ticks;
 	TickType_t write_ticks;
+	TickType_t max_receive_ticks;
+	uint32_t receive_calls;
+	uint32_t slow_receive_calls;
 } http_upload_times_t;
 
 void HTTP_Server_Init(void);
