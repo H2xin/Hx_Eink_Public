@@ -1,0 +1,3 @@
+IDF_COMPONENT_REGISTER(SRCS "main.c"
+					 INCLUDE_DIRS "."
+					 REQUIRES Middleware)
