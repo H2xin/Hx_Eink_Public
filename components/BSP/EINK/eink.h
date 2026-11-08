@@ -46,7 +46,8 @@ typedef enum
 void EINK_Init(void);
 void EINK_Fill(eink_color_t color);
 void EINK_Show_Bars(void);
-void EINK_Show_Image(const uint8_t *image, size_t length);
+bool EINK_Show_Image(const uint8_t *image, size_t length);
+esp_err_t EINK_Get_Last_Error(void);
 void EINK_Deep_Sleep(void);
 
 #endif /* BSP_EINK_H */

@@ -1,16 +1,27 @@
 SET(src_dirs
 		LED
 		EINK
-		NVS)
+		NVS
+		WIFI
+		HTTP
+		IMAGE)
 
 SET(include_dirs
 		LED
 		EINK
-		NVS)
+		NVS
+		WIFI
+		HTTP
+		IMAGE)
 
 SET(requires
 		esp_driver_gpio
 		esp_driver_spi
+		esp_wifi
+		esp_event
+		esp_netif
+		esp_http_server
+		esp_partition
 		esp_common
 		freertos
 		nvs_flash
@@ -18,5 +29,8 @@ SET(requires
 
 IDF_COMPONENT_REGISTER(SRC_DIRS ${src_dirs}
 					 INCLUDE_DIRS ${include_dirs}
-					 REQUIRES ${requires})
+					 REQUIRES ${requires}
+					 EMBED_TXTFILES "${PROJECT_DIR}/web/index.html"
+									"${PROJECT_DIR}/web/image.js"
+									"${PROJECT_DIR}/web/app.js")
 

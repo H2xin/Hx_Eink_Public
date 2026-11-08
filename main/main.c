@@ -3,16 +3,19 @@
 static void LED_Task(void *arg);
 
 /**
- * @brief 初始化硬件并创建 LED 和墨水屏任务。
+ * @brief 初始化硬件与 Wi-Fi 热点，并创建 LED 和墨水屏任务。
  */
 void app_main(void)
 {
+	nvs_init();
 	LED_Init();
 	EINK_Init();
+	IMAGE_Init();
 
 	/* 任务栈大小的单位为字节，应用任务统一在主程序中创建。 */
 	xTaskCreate(LED_Task, "LED_Task", 2048, NULL, 1, NULL); // 保留每秒 LED 闪烁
-	xTaskCreate(EINK_Task, "EINK_Task", 4096, NULL, 2, NULL); // 上电显示一次图片并让屏幕休眠
+	xTaskCreate(EINK_Task, "EINK_Task", 4096, NULL, 2, &image_task_handle); // 等待完整图片后刷新
+	WIFI_AP_Init();
 }
 
 /**

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<link rel="icon" href="data:,">
+	<title>EINK · 图片上传</title>
+	<style>
+		* { box-sizing: border-box; }
+		body { margin: 0; background: #f2f5f4; color: #18312b; font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; line-height: 1.6; }
+		main { max-width: 1100px; margin: auto; padding: 32px 24px 48px; }
+		header { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 24px; }
+		.brand { margin: 0; color: #5c746a; font-size: 13px; letter-spacing: .12em; }
+		h1 { margin: 6px 0; font-size: 30px; line-height: 1.4; }
+		.subtitle { margin: 0; color: #60736b; }
+		.status { display: inline-block; padding: 6px 14px; border-radius: 20px; background: #e5f6ed; color: #176640; font-size: 13px; white-space: nowrap; }
+		.status.offline { background: #f9e9e6; color: #a33e31; }
+		.status[data-kind="busy"] { background: #e6effb; color: #245c9e; }
+		.status[data-kind="error"] { background: #f9e9e6; color: #a33e31; }
+		.transfer { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin-top: 18px; }
+		#transfer-detail { margin: 0; color: #60736b; font-size: 14px; }
+		.error-panel { margin-top: 16px; padding: 14px 16px; background: #fff3f0; border: 1px solid #edc4bd; border-radius: 8px; color: #923b2f; overflow-wrap: anywhere; }
+		.error-panel h2 { margin: 0 0 6px; font-size: 16px; }
+		.error-panel p { margin: 4px 0; font-size: 14px; }
+		.error-panel code { font-size: 12px; }
+		.panel { padding: 24px; background: #fff; border: 1px solid #dce5e1; border-radius: 16px; }
+		.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
+		.file { max-width: 100%; }
+		#filename { margin: 12px 0 0; color: #60736b; font-size: 13px; overflow-wrap: anywhere; }
+		select, button, input { font: inherit; }
+		select { max-width: 100%; border: 1px solid #ccd9d1; padding: 6px 10px; border-radius: 6px; background: #fff; color: inherit; }
+		label { font-size: 14px; }
+		.editor-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; margin-top: 18px; padding-top: 18px; border-top: 1px solid #e2e9e5; }
+		.slider { display: flex; align-items: center; gap: 10px; }
+		.slider input { flex: 1; min-width: 0; accent-color: #176640; }
+		.slider output { min-width: 46px; text-align: right; font-variant-numeric: tabular-nums; }
+		.edit-actions { display: flex; flex-wrap: wrap; gap: 10px; grid-column: 1 / -1; }
+		.edit-actions button { padding: 8px 14px; }
+		.previews { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin: 20px 0; }
+		figure { margin: 0; min-width: 0; }
+		figcaption { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 12px; font-size: 15px; font-weight: 600; }
+		figcaption span { color: #60736b; font-size: 12px; font-weight: normal; }
+		.canvas-wrap { position: relative; aspect-ratio: 3 / 2; background: #fff; border: 1px solid #e2e9e5; border-radius: 8px; overflow: hidden; }
+		canvas { display: block; width: 100%; height: 100%; }
+		.placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: #8b9c93; font-size: 14px; }
+		.has-image .placeholder { display: none; }
+		#original { touch-action: none; }
+		.has-image #original { cursor: grab; }
+		.has-image #original.dragging { cursor: grabbing; }
+		.actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+		button { padding: 12px 22px; border: 0; border-radius: 8px; background: #176640; color: #fff; font-weight: 600; cursor: pointer; }
+		button:hover { background: #10502f; }
+		button:disabled { cursor: not-allowed; opacity: .45; }
+		button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #7ec9a0; outline-offset: 3px; }
+		.secondary { border: 1px solid #dce5e1; color: #365a49; background: #fff; font-size: 13px; }
+		.secondary:hover { background: #f2f5f4; }
+		#message { margin: 18px 0 0; color: #365a49; font-size: 14px; }
+		#message.error { color: #a33e31; }
+		progress { width: 100%; height: 10px; margin-top: 18px; accent-color: #176640; }
+		.hint { color: #718279; font-size: 12px; margin: 16px 0 0; }
+		@media (max-width: 700px) {
+			main { padding: 24px 16px; }
+			header { align-items: flex-start; flex-direction: column; }
+			.panel { padding: 18px; }
+			.previews { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+			.editor-controls { grid-template-columns: minmax(0, 1fr); }
+			#confirm { width: 100%; }
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<header>
+			<div>
+				<p class="brand">EINK / 图片上传</p>
+				<h1>把喜欢的画面，留在屏上</h1>
+				<p class="subtitle">选择图片、预览六色效果，确认后更新屏幕。</p>
+			</div>
+			<span id="device-state" class="status">正在连接设备…</span>
+		</header>
+		<section class="panel" aria-label="图片选择">
+			<div class="toolbar">
+				<label class="file">选择图片 <input id="file" type="file" accept="image/*"></label>
+				<label>构图 <select id="fit" disabled><option value="contain">完整显示，保留白边</option><option value="cover">填满屏幕，居中裁剪</option></select></label>
+				<label><input id="dither" type="checkbox" checked disabled> 六色抖动</label>
+			</div>
+			<p id="filename">支持浏览器可读取的 JPG、PNG、WebP 等图片。</p>
+			<div class="editor-controls" aria-label="图片调整">
+				<label class="slider" for="zoom">缩放 <input id="zoom" type="range" min="25" max="400" step="0.1" value="100" disabled><output id="zoom-value" for="zoom">100%</output></label>
+				<label class="slider" for="rotation">旋转 <input id="rotation" type="range" min="-180" max="180" step="0.1" value="0" disabled><output id="rotation-value" for="rotation">0°</output></label>
+				<div class="edit-actions">
+					<button id="rotate-left" type="button" class="secondary" disabled>左转 90°</button>
+					<button id="rotate-right" type="button" class="secondary" disabled>右转 90°</button>
+					<button id="reset" type="button" class="secondary" disabled>重置调整</button>
+				</div>
+			</div>
+			<div class="editor-controls" aria-label="图片色彩">
+				<label class="slider" for="brightness">亮度 <input id="brightness" type="range" min="-100" max="100" step="1" value="0" disabled><output id="brightness-value" for="brightness">0%</output></label>
+				<label class="slider" for="contrast">对比度 <input id="contrast" type="range" min="0" max="200" step="1" value="100" disabled><output id="contrast-value" for="contrast">100%</output></label>
+				<label class="slider" for="saturation">饱和度 <input id="saturation" type="range" min="0" max="200" step="1" value="100" disabled><output id="saturation-value" for="saturation">100%</output></label>
+				<label class="slider" for="dither-strength">抖动强度 <input id="dither-strength" type="range" min="0" max="100" step="1" value="100" disabled><output id="dither-strength-value" for="dither-strength">100%</output></label>
+				<div class="edit-actions"><button id="reset-tones" type="button" class="secondary" disabled>重置色彩</button></div>
+			</div>
+			<p class="hint">原图上单指移动，双指缩放和旋转；电脑支持拖动和滚轮缩放。照片默认使用 100% 抖动保留层次，调低可减少颗粒，但色块会更明显。</p>
+		</section>
+		<div id="previews" class="previews">
+			<figure class="panel">
+				<figcaption>原图构图 <span>横屏 720 × 480</span></figcaption>
+				<div class="canvas-wrap"><canvas id="original" aria-label="原图构图"></canvas><span class="placeholder">请选择一张图片</span></div>
+			</figure>
+			<figure class="panel">
+				<figcaption>屏幕六色预览 <span>预览墨色为近似值</span></figcaption>
+				<div class="canvas-wrap"><canvas id="preview" aria-label="六色预览"></canvas><span class="placeholder">确认上传前可调整构图和抖动</span></div>
+			</figure>
+		</div>
+		<section class="panel" aria-label="上传与设备状态">
+			<div class="actions">
+				<button id="confirm" type="button" disabled>确认上传并刷新</button>
+				<button id="retry" type="button" class="secondary">重试连接</button>
+			</div>
+			<div class="transfer" role="status" aria-live="polite">
+				<span id="transfer-state" class="status">待连接</span>
+				<p id="transfer-detail">正在读取设备状态…</p>
+			</div>
+			<progress id="progress" max="100" value="0" hidden aria-label="图片上传进度"></progress>
+			<div id="error-panel" class="error-panel" role="alert" hidden>
+				<h2 id="error-title"></h2>
+				<p id="error-detail"></p>
+				<code id="error-code"></code>
+			</div>
+			<p id="message" role="status" aria-live="polite">正在读取设备状态…</p>
+			<p id="timing" class="hint" aria-live="polite"></p>
+			<p class="hint">只有点击确认才会上传。屏幕全刷需要几十秒，刷新完成后可继续上传；上电不会自动刷新画面。</p>
+		</section>
+	</main>
+	<script type="module" src="/app.js"></script>
+</body>
+</html>

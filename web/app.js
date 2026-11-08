@@ -1,0 +1,532 @@
+import {PANEL_WIDTH, PANEL_HEIGHT, FRAME_BYTES, adjustPixels, quantizePixels, packFrame, encodeFrame} from './image.js';
+
+const fileInput = document.querySelector('#file');
+const fitInput = document.querySelector('#fit');
+const ditherInput = document.querySelector('#dither');
+const ditherStrengthInput = document.querySelector('#dither-strength');
+const zoomInput = document.querySelector('#zoom');
+const rotationInput = document.querySelector('#rotation');
+const rotateLeftButton = document.querySelector('#rotate-left');
+const rotateRightButton = document.querySelector('#rotate-right');
+const resetButton = document.querySelector('#reset');
+const brightnessInput = document.querySelector('#brightness');
+const contrastInput = document.querySelector('#contrast');
+const saturationInput = document.querySelector('#saturation');
+const resetTonesButton = document.querySelector('#reset-tones');
+const confirmButton = document.querySelector('#confirm');
+const retryButton = document.querySelector('#retry');
+const originalCanvas = document.querySelector('#original');
+const previewCanvas = document.querySelector('#preview');
+const message = document.querySelector('#message');
+const deviceBadge = document.querySelector('#device-state');
+const progress = document.querySelector('#progress');
+const fileName = document.querySelector('#filename');
+const transferState = document.querySelector('#transfer-state');
+const transferDetail = document.querySelector('#transfer-detail');
+const errorPanel = document.querySelector('#error-panel');
+const timing = document.querySelector('#timing');
+
+let sourceImage = null;
+let imageCodes = null;
+let connected = false;
+let deviceBusy = false;
+let processing = false;
+let uploading = false;
+let pollTimer = null;
+let previewTimer = null;
+let statusRequest = null;
+let previewMilliseconds = 0;
+let offsetX = 0;
+let offsetY = 0;
+const pointers = new Map();
+let gesture = null;
+
+for (const canvas of [originalCanvas, previewCanvas]) {
+	canvas.width = PANEL_WIDTH;
+	canvas.height = PANEL_HEIGHT;
+	const context = canvas.getContext('2d');
+	context.fillStyle = '#ffffff';
+	context.fillRect(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
+}
+
+function updateControls() {
+	const editing = processing || uploading || pointers.size > 0;
+	fileInput.disabled = editing;
+	for (const control of [fitInput, ditherInput, zoomInput, rotationInput, rotateLeftButton,
+		rotateRightButton, resetButton, brightnessInput, contrastInput, saturationInput, resetTonesButton]) {
+		control.disabled = sourceImage === null || editing;
+	}
+	ditherStrengthInput.disabled = sourceImage === null || editing || ditherInput.checked === false;
+	confirmButton.disabled = imageCodes === null || connected === false || deviceBusy || editing || statusRequest !== null;
+	retryButton.disabled = uploading || statusRequest !== null;
+}
+
+function showMessage(text, error = false) {
+	message.textContent = text;
+	message.classList.toggle('error', error);
+}
+
+function setTransferState(label, kind, detail) {
+	transferState.textContent = label;
+	transferState.dataset.kind = kind;
+	transferDetail.textContent = detail;
+}
+
+function clearError() {
+	errorPanel.hidden = true;
+}
+
+// 设备错误独立显示，调整图片时的预览提示不会覆盖错误原因。
+function showTransferError(title, detail, code) {
+	setTransferState(title, 'error', '请查看下方错误详情。');
+	document.querySelector('#error-title').textContent = title;
+	document.querySelector('#error-detail').textContent = detail;
+	document.querySelector('#error-code').textContent = `错误码：${code}`;
+	errorPanel.hidden = false;
+	progress.hidden = true;
+	showMessage(detail, true);
+}
+
+function setConnected(value) {
+	connected = value;
+	deviceBadge.classList.toggle('offline', value === false);
+	if (value === true) {
+		deviceBadge.textContent = '设备已连接';
+	} else {
+		deviceBadge.textContent = '连接已中断';
+	}
+}
+
+// 计算当前角度下 100% 缩放对应的自动适配尺寸，供绘图和双指手势共用。
+function getFitScale(angle) {
+	const width = sourceImage.naturalWidth;
+	const height = sourceImage.naturalHeight;
+	const cosine = Math.abs(Math.cos(angle));
+	const sine = Math.abs(Math.sin(angle));
+	let scale = Math.min(PANEL_WIDTH / (width * cosine + height * sine),
+		PANEL_HEIGHT / (width * sine + height * cosine));
+	if (fitInput.value === 'cover') {
+		// 将屏幕四角反向旋转到原图坐标，保证居中填满时不露出白角。
+		scale = Math.max((PANEL_WIDTH * cosine + PANEL_HEIGHT * sine) / width,
+			(PANEL_WIDTH * sine + PANEL_HEIGHT * cosine) / height);
+	}
+	return scale;
+}
+
+// 在固定屏幕画布上组合移动、缩放和旋转，超出画布的部分自动裁切。
+function renderComposition() {
+	const context = originalCanvas.getContext('2d', {willReadFrequently: true});
+	context.clearRect(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
+	const angle = Number(rotationInput.value) * Math.PI / 180;
+	const scale = getFitScale(angle) * Number(zoomInput.value) / 100;
+	context.save();
+	context.translate(PANEL_WIDTH / 2 + offsetX, PANEL_HEIGHT / 2 + offsetY);
+	context.rotate(angle);
+	context.scale(scale, scale);
+	context.drawImage(sourceImage, -sourceImage.naturalWidth / 2, -sourceImage.naturalHeight / 2);
+	context.restore();
+	if (Number(brightnessInput.value) !== 0 || Number(contrastInput.value) !== 100 ||
+		Number(saturationInput.value) !== 100) {
+		const input = context.getImageData(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
+		adjustPixels(input.data, Number(brightnessInput.value), Number(contrastInput.value), Number(saturationInput.value));
+		context.putImageData(input, 0, 0);
+	}
+	// 最后补白底，色彩调整不会把画布留白也改成灰色。
+	context.save();
+	context.globalCompositeOperation = 'destination-over';
+	context.fillStyle = '#ffffff';
+	context.fillRect(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
+	context.restore();
+	document.querySelector('#zoom-value').value = `${zoomInput.value}%`;
+	document.querySelector('#rotation-value').value = `${rotationInput.value}°`;
+	document.querySelector('#brightness-value').value = `${brightnessInput.value}%`;
+	document.querySelector('#contrast-value').value = `${contrastInput.value}%`;
+	document.querySelector('#saturation-value').value = `${saturationInput.value}%`;
+	document.querySelector('#dither-strength-value').value = `${ditherStrengthInput.value}%`;
+}
+
+// 原图和六色预览使用相同构图，确认上传时直接打包此处的像素。
+function renderPreview() {
+	const started = performance.now();
+	clearTimeout(previewTimer);
+	renderComposition();
+	const context = originalCanvas.getContext('2d');
+	const input = context.getImageData(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
+	const result = quantizePixels(input.data, ditherInput.checked, Number(ditherStrengthInput.value) / 100);
+	previewCanvas.getContext('2d').putImageData(new ImageData(result.preview, PANEL_WIDTH, PANEL_HEIGHT), 0, 0);
+	imageCodes = result.codes;
+	previewMilliseconds = performance.now() - started;
+	document.querySelector('#previews').classList.add('has-image');
+	updateControls();
+}
+
+// 拖动时即时更新原图，停顿后再量化六色，避免每次指针移动都执行整帧抖动。
+function schedulePreview() {
+	renderComposition();
+	imageCodes = null;
+	updateControls();
+	showMessage('正在更新六色预览…');
+	clearTimeout(previewTimer);
+	previewTimer = setTimeout(() => {
+		renderPreview();
+		showMessage('预览已更新，点击确认后才会上传。');
+	}, 120);
+}
+
+function resetTransform() {
+	offsetX = 0;
+	offsetY = 0;
+	zoomInput.value = 100;
+	rotationInput.value = 0;
+}
+
+function resetTones() {
+	brightnessInput.value = 0;
+	contrastInput.value = 100;
+	saturationInput.value = 100;
+	ditherStrengthInput.value = 100;
+}
+
+fileInput.addEventListener('change', () => {
+	const file = fileInput.files[0];
+	if (!file) {
+		return;
+	}
+	processing = true;
+	clearTimeout(previewTimer);
+	resetTransform();
+	resetTones();
+	sourceImage = null;
+	imageCodes = null;
+	fileName.textContent = file.name;
+	updateControls();
+	showMessage('正在读取图片并生成六色预览…');
+	const url = URL.createObjectURL(file);
+	const image = new Image();
+	image.onload = () => {
+		sourceImage = image;
+		try {
+			renderPreview();
+			showMessage('预览已生成。确认画面后，点击“确认上传并刷新”。');
+		} catch (error) {
+			imageCodes = null;
+			showMessage('图片处理失败，请换一张图片重试。', true);
+		} finally {
+			URL.revokeObjectURL(url);
+			processing = false;
+			updateControls();
+		}
+	};
+	image.onerror = () => {
+		URL.revokeObjectURL(url);
+		processing = false;
+		for (const canvas of [originalCanvas, previewCanvas]) {
+			canvas.getContext('2d').clearRect(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
+		}
+		document.querySelector('#previews').classList.remove('has-image');
+		showMessage('浏览器无法读取这张图片，请使用 JPG、PNG 或 WebP 图片。', true);
+		updateControls();
+	};
+	image.src = url;
+});
+
+for (const control of [fitInput, ditherInput]) {
+	control.addEventListener('change', () => {
+		if (sourceImage !== null) {
+			renderPreview();
+			showMessage('预览已更新，点击确认后才会上传。');
+		}
+	});
+}
+
+for (const control of [zoomInput, rotationInput, brightnessInput, contrastInput, saturationInput, ditherStrengthInput]) {
+	control.addEventListener('input', schedulePreview);
+}
+
+resetTonesButton.addEventListener('click', () => {
+	resetTones();
+	renderPreview();
+	showMessage('已重置亮度、对比度、饱和度和抖动强度，点击确认后才会上传。');
+});
+
+function normalizeAngle(angle) {
+	angle %= 360;
+	if (angle > 180) {
+		angle -= 360;
+	} else if (angle < -180) {
+		angle += 360;
+	}
+	return angle;
+}
+
+for (const [button, delta] of [[rotateLeftButton, -90], [rotateRightButton, 90]]) {
+	button.addEventListener('click', () => {
+		rotationInput.value = normalizeAngle(Number(rotationInput.value) + delta);
+		schedulePreview();
+	});
+}
+
+resetButton.addEventListener('click', () => {
+	resetTransform();
+	renderPreview();
+	showMessage('已重置图片位置、缩放和旋转，点击确认后才会上传。');
+});
+
+// 指针换算为屏幕像素，单指和双指使用同一组坐标。
+function pointerPosition(event) {
+	const bounds = originalCanvas.getBoundingClientRect();
+	return {x: (event.clientX - bounds.left) * PANEL_WIDTH / bounds.width,
+		y: (event.clientY - bounds.top) * PANEL_HEIGHT / bounds.height};
+}
+
+// 增减手指时重新记录基准；双指中点下的图片位置保持不变。
+function beginGesture() {
+	const points = [...pointers.values()];
+	let center = points[0];
+	let distance = 1;
+	let lineAngle = 0;
+	if (points.length === 2) {
+		center = {x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2};
+		distance = Math.max(1, Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y));
+		lineAngle = Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x);
+	}
+	const imageAngle = Number(rotationInput.value) * Math.PI / 180;
+	gesture = {anchorX: center.x - PANEL_WIDTH / 2 - offsetX,
+		anchorY: center.y - PANEL_HEIGHT / 2 - offsetY, distance, lineAngle, delta: 0, imageAngle,
+		scale: getFitScale(imageAngle) * Number(zoomInput.value) / 100};
+	updateControls();
+}
+
+originalCanvas.addEventListener('pointerdown', event => {
+	if (sourceImage === null || processing || uploading || event.button !== 0 || pointers.size >= 2) {
+		return;
+	}
+	pointers.set(event.pointerId, pointerPosition(event));
+	originalCanvas.setPointerCapture(event.pointerId);
+	originalCanvas.classList.add('dragging');
+	beginGesture();
+});
+
+originalCanvas.addEventListener('pointermove', event => {
+	if (pointers.has(event.pointerId) === false) {
+		return;
+	}
+	pointers.set(event.pointerId, pointerPosition(event));
+	const points = [...pointers.values()];
+	let center = points[0];
+	if (points.length === 2) {
+		center = {x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2};
+		const lineAngle = Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x);
+		const delta = lineAngle - gesture.lineAngle;
+		gesture.delta += Math.atan2(Math.sin(delta), Math.cos(delta));
+		gesture.lineAngle = lineAngle;
+		rotationInput.value = normalizeAngle((gesture.imageAngle + gesture.delta) * 180 / Math.PI);
+		const angle = Number(rotationInput.value) * Math.PI / 180;
+		const distance = Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y);
+		zoomInput.value = gesture.scale * distance / gesture.distance / getFitScale(angle) * 100;
+	}
+	const angle = Number(rotationInput.value) * Math.PI / 180;
+	const delta = angle - gesture.imageAngle;
+	const ratio = getFitScale(angle) * Number(zoomInput.value) / 100 / gesture.scale;
+	offsetX = center.x - PANEL_WIDTH / 2 -
+		(gesture.anchorX * Math.cos(delta) - gesture.anchorY * Math.sin(delta)) * ratio;
+	offsetY = center.y - PANEL_HEIGHT / 2 -
+		(gesture.anchorX * Math.sin(delta) + gesture.anchorY * Math.cos(delta)) * ratio;
+	schedulePreview();
+});
+
+for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+	originalCanvas.addEventListener(eventName, event => {
+		if (pointers.has(event.pointerId) === false) {
+			return;
+		}
+		pointers.delete(event.pointerId);
+		if (pointers.size > 0) {
+			beginGesture();
+			return;
+		}
+		gesture = null;
+		originalCanvas.classList.remove('dragging');
+		renderPreview();
+		showMessage('预览已更新，点击确认后才会上传。');
+	});
+}
+
+originalCanvas.addEventListener('wheel', event => {
+	if (sourceImage === null || processing || uploading) {
+		return;
+	}
+	event.preventDefault();
+	zoomInput.value = Math.round(Number(zoomInput.value) * Math.exp(-event.deltaY * 0.0015));
+	schedulePreview();
+}, {passive: false});
+
+async function requestStatus() {
+	clearTimeout(pollTimer);
+	if (uploading || statusRequest !== null) {
+		return;
+	}
+	const controller = new AbortController();
+	statusRequest = controller;
+	const timeout = setTimeout(() => controller.abort(), 8000);
+	let errorCode = 'NETWORK_ERROR';
+	updateControls();
+	try {
+		const response = await fetch('/api/status', {cache: 'no-store', signal: controller.signal});
+		if (!response.ok) {
+			errorCode = `HTTP_${response.status}`;
+			throw new Error('状态请求失败');
+		}
+		errorCode = 'INVALID_STATUS';
+		const status = await response.json();
+		setConnected(true);
+		clearError();
+		deviceBusy = status.state === 'receiving' || status.state === 'queued' || status.state === 'refreshing';
+		if (deviceBusy === true) {
+			progress.hidden = false;
+			if (status.state === 'refreshing') {
+				setTransferState('刷图中', 'busy', '图片已保存，屏幕刷新通常需要几十秒，请保持供电。');
+				progress.removeAttribute('value');
+				showMessage('图片已保存，屏幕正在刷新，请稍候…');
+			} else if (status.state === 'receiving') {
+				const percent = Math.round(status.received * 100 / status.total);
+				setTransferState('传输中', 'busy', `设备已接收 ${percent}%，正在传输并保存图片。`);
+				progress.value = percent;
+			} else {
+				setTransferState('等待刷图', 'busy', '图片已保存，正在等待刷图任务开始。');
+				progress.removeAttribute('value');
+				showMessage('设备已接收图片，正在准备刷新…');
+			}
+			pollTimer = setTimeout(requestStatus, 1000);
+		} else {
+			progress.hidden = true;
+			if (status.state === 'done') {
+				setTransferState('已完成', 'success', '图片已保存，屏幕刷新完成，可以继续上传。');
+				showMessage('屏幕刷新完成，可以继续选择下一张图片。');
+			} else if (status.state === 'error') {
+				const operations = {init: '存储初始化', receive: '图片传输', storage: '图片保存', refresh: '屏幕刷图'};
+				const operation = operations[status.error_stage] || '设备处理';
+				let title = `${operation}失败`;
+				let detail = '请查看设备日志，排查后重新上传。';
+				if (status.error === 'ESP_ERR_TIMEOUT') {
+					title = `${operation}超时`;
+					if (status.error_stage === 'refresh') {
+						detail = '屏幕 BUSY 等待超过 60 秒。请检查屏幕供电、BUSY 接线与接口方向，排查后重新上传。';
+					} else {
+						detail = '设备操作等待超时。请检查热点连接和供电，排查后重新上传。';
+					}
+				}
+				if (status.stored === true) {
+					detail = `图片已保存。${detail}`;
+				}
+				showTransferError(title, detail, status.error);
+			} else {
+				setTransferState('空闲', 'idle', '等待确认上传，上电保留屏幕原有画面。');
+				if (imageCodes === null) {
+					showMessage('设备已连接。选择图片生成预览，上电会保留屏幕原有画面。');
+				}
+			}
+		}
+	} catch (error) {
+		setConnected(false);
+		if (error.name === 'AbortError') {
+			showTransferError('状态查询超时', '8 秒内未收到设备状态，暂时无法确认刷图结果。请保持供电，确认热点连接后点击“重试连接”。', 'STATUS_TIMEOUT');
+		} else {
+			showTransferError('状态查询失败', '无法读取设备状态，暂时无法确认刷图结果。请确认仍连接设备热点，再点击“重试连接”。', errorCode);
+		}
+	} finally {
+		clearTimeout(timeout);
+		statusRequest = null;
+		updateControls();
+	}
+}
+
+confirmButton.addEventListener('click', () => {
+	const encoded = encodeFrame(packFrame(imageCodes));
+	const payload = encoded.payload;
+	const started = performance.now();
+	timing.textContent = `预览处理 ${Math.round(previewMilliseconds)}ms，本次传输 ${(payload.length / 1024).toFixed(1)} KiB。`;
+	clearTimeout(pollTimer);
+	uploading = true;
+	clearError();
+	setTransferState('传输中', 'busy', '正在向设备传输图片。');
+	updateControls();
+	progress.hidden = false;
+	progress.value = 0;
+	showMessage('正在上传图片…');
+	const request = new XMLHttpRequest();
+	request.open('POST', '/api/image');
+	request.setRequestHeader('Content-Type', encoded.type);
+	request.responseType = 'json';
+	request.timeout = 60000;
+	let dataSent = false;
+	const waitingForSave = () => {
+		dataSent = true;
+		progress.value = 100;
+		setTransferState('保存中', 'busy', '数据已发送，等待设备确认写入图片分区。');
+		showMessage('数据已发送，等待设备保存…');
+	};
+	request.upload.onload = waitingForSave;
+	request.upload.onprogress = event => {
+		if (event.lengthComputable === true) {
+			const percent = Math.round(event.loaded * 100 / payload.length);
+			progress.value = percent;
+			setTransferState('传输中', 'busy', `${percent}% · 已发送 ${(event.loaded / 1024).toFixed(1)} / ${(payload.length / 1024).toFixed(1)} KiB`);
+			showMessage(`正在上传图片：${percent}%`);
+			if (event.loaded === payload.length) {
+				waitingForSave();
+			}
+		}
+	};
+	request.onload = () => {
+		uploading = false;
+		if (request.status === 202) {
+			const seconds = (performance.now() - started) / 1000;
+			timing.textContent = `传输 ${(payload.length / 1024).toFixed(1)} / ${(FRAME_BYTES / 1024).toFixed(1)} KiB，上传与保存共 ${seconds.toFixed(2)} 秒。`;
+			if (request.response && Number.isFinite(request.response.erase_ms) && Number.isFinite(request.response.write_ms)) {
+				timing.textContent += ` 设备接收 ${request.response.receive_ms}ms，擦除 ${request.response.erase_ms}ms，写入 ${request.response.write_ms}ms。`;
+			}
+			deviceBusy = true;
+			setTransferState('等待刷图', 'busy', '图片已保存，正在等待刷图任务开始。');
+			showMessage('图片已保存，正在准备刷新…');
+			requestStatus();
+		} else {
+			let text = '上传失败，请重试。';
+			if (request.response && request.response.message) {
+				text = request.response.message;
+			}
+			const titles = {400: '图片数据错误', 408: '图片传输超时', 409: '设备忙', 500: '图片保存失败', 503: '图片存储未就绪'};
+			showTransferError(titles[request.status] || '上传失败', text, `HTTP_${request.status}`);
+			if (request.status === 409) {
+				requestStatus();
+			}
+		}
+		updateControls();
+	};
+	request.onerror = () => {
+		uploading = false;
+		setConnected(false);
+		showTransferError('传输连接中断', '上传连接中断，无法确认图片是否完整保存。请确认热点连接，再点击“重试连接”查询设备结果。', 'NETWORK_ERROR');
+		updateControls();
+	};
+	request.ontimeout = () => {
+		uploading = false;
+		setConnected(false);
+		let title = '图片传输超时';
+		if (dataSent === true) {
+			title = '图片保存响应超时';
+		}
+		showTransferError(title, '上传请求超过 60 秒，无法确认设备处理结果。请保持供电，点击“重试连接”查询结果后再决定是否重传。', 'UPLOAD_TIMEOUT');
+		updateControls();
+	};
+	request.send(payload);
+});
+
+retryButton.addEventListener('click', () => {
+	if (uploading === false) {
+		requestStatus();
+	}
+});
+
+updateControls();
+requestStatus();
