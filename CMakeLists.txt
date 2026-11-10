@@ -7,4 +7,4 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # 仅构建 main 及其实际依赖，新增模块时显式登记组件依赖。
 idf_build_set_property(MINIMAL_BUILD ON)
 
-project(eink_Project)
+project(Hx_Eink)

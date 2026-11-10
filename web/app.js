@@ -424,9 +424,9 @@ async function requestStatus() {
 				}
 				showTransferError(title, detail, status.error);
 			} else {
-				setTransferState('空闲', 'idle', '等待确认上传，上电保留屏幕原有画面。');
+				setTransferState('空闲', 'idle', '等待确认上传，后续上电保留屏幕原有画面。');
 				if (imageCodes === null) {
-					showMessage('设备已连接。选择图片生成预览，上电会保留屏幕原有画面。');
+					showMessage('设备已连接。选择图片生成预览，后续上电保留屏幕原有画面。');
 				}
 			}
 		}

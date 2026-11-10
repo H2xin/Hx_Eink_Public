@@ -11,8 +11,7 @@
 #include "esp_wifi_default.h"
 #include "bsp_http.h"
 
-#define WIFI_AP_SSID "EINK-AP"
-#define WIFI_AP_PASSWORD "qwer123456"
+#define WIFI_AP_SSID "Hx_Eink"
 #define WIFI_AP_CHANNEL 1
 #define WIFI_AP_MAX_CONNECTIONS 2
 

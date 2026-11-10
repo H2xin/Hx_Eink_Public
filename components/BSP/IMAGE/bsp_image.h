@@ -32,6 +32,7 @@ typedef struct
 extern TaskHandle_t image_task_handle;
 
 void IMAGE_Init(void);
+void IMAGE_Show_Startup(void);
 void IMAGE_Get_Status(image_status_t *status);
 void IMAGE_Show(void);
 

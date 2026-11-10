@@ -30,6 +30,7 @@ SET(requires
 IDF_COMPONENT_REGISTER(SRC_DIRS ${src_dirs}
 					 INCLUDE_DIRS ${include_dirs}
 					 REQUIRES ${requires}
+					 EMBED_FILES "${CMAKE_CURRENT_LIST_DIR}/IMAGE/welcome.raw"
 					 EMBED_TXTFILES "${PROJECT_DIR}/web/index.html"
 									"${PROJECT_DIR}/web/image.js"
 									"${PROJECT_DIR}/web/app.js")

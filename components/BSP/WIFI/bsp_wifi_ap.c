@@ -28,7 +28,7 @@ static void WIFI_Event_callback(void *arg, esp_event_base_t event_base, int32_t 
 }
 
 /**
- * @brief 初始化网络接口和 Wi-Fi 驱动，启动 WPA2 热点及默认 DHCP 服务。
+ * @brief 初始化网络接口和 Wi-Fi 驱动，启动无密码热点及默认 DHCP 服务。
  *
  * @note 在 main 中完成 NVS 初始化后调用一次；热点参数集中在 bsp_wifi_ap.h。
  */
@@ -70,10 +70,9 @@ static esp_err_t WIFI_AP_Start(void)
 		.ap = {
 			.ssid = WIFI_AP_SSID,					   // 手机和电脑看到的热点名称
 			.ssid_len = strlen(WIFI_AP_SSID),		   // 热点名称的字节长度
-			.password = WIFI_AP_PASSWORD,			   // WPA2 连接密码
 			.channel = WIFI_AP_CHANNEL,				   // 2.4GHz 无线信道
 			.max_connection = WIFI_AP_MAX_CONNECTIONS, // 同时接入的设备数量上限
-			.authmode = WIFI_AUTH_WPA2_PSK,			   // 使用 WPA2-PSK 认证
+			.authmode = WIFI_AUTH_OPEN,				   // 开放热点，无需密码
 		},
 	};
 	ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_AP), TAG, "设置 AP 模式失败");

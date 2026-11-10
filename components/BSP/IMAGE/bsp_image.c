@@ -3,6 +3,9 @@
 static const char *TAG = "IMAGE";
 static const esp_partition_t *image_partition;
 
+/* 原生四位像素位于固件只读 Flash，不占用整帧 RAM。 */
+extern const uint8_t welcome_raw_start[] asm("_binary_welcome_raw_start");
+
 /* HTTP 服务是唯一上传者；QUEUED/REFRESHING 期间由 EINK_Task 独占图片。 */
 static volatile image_state_t image_state = IMAGE_STATE_IDLE;
 static size_t image_received_bytes;
@@ -19,7 +22,7 @@ typedef struct
 } image_header_t;
 
 /**
- * @brief 定位图片分区并读取保存标记，上电不通知显示任务。
+ * @brief 定位图片分区；没有完整图片时预约首次引导，已有图片时保留画面。
  */
 void IMAGE_Init(void)
 {
@@ -41,9 +44,65 @@ void IMAGE_Init(void)
 	if (header.magic == IMAGE_HEADER_MAGIC && header.length == EINK_FRAME_BYTES)
 	{
 		image_stored = true;
+		ESP_LOGI(TAG, "已有完整图片，上电保留原画面");
+	}
+	else
+	{
+		/* 在启动热点前预约显示，首次引导完成前不接受上传。 */
+		image_state = IMAGE_STATE_QUEUED;
+		ESP_LOGI(TAG, "图片分区为空，准备显示首次引导图");
+	}
+}
+
+/**
+ * @brief 在显示任务启动时处理首次引导，完成刷新后才写入图片保存标记。
+ *
+ * @note 已有完整图片时直接返回；刷新失败时下次上电仍可重试引导。
+ */
+void IMAGE_Show_Startup(void)
+{
+	if (image_state != IMAGE_STATE_QUEUED || image_stored == true)
+	{
+		return;
 	}
 
-	ESP_LOGI(TAG, "图片分区就绪：%u 字节，上电等待上传", (unsigned)image_partition->size);
+	/**保存首次引导像素**/
+	image_state = IMAGE_STATE_REFRESHING;
+	esp_err_t ret = esp_partition_erase_range(image_partition, 0, IMAGE_ERASE_BYTES);
+	if (ret != ESP_OK)
+	{
+		IMAGE_Cancel_Upload(ret, "storage");
+		return;
+	}
+	ret = esp_partition_write(image_partition, IMAGE_DATA_OFFSET, welcome_raw_start,
+		EINK_FRAME_BYTES);
+	if (ret != ESP_OK)
+	{
+		IMAGE_Cancel_Upload(ret, "storage");
+		return;
+	}
+
+	/**刷新并确认首次引导**/
+	bool refreshed = EINK_Show_Image(welcome_raw_start, EINK_FRAME_BYTES);
+	EINK_Deep_Sleep();
+	if (refreshed == false)
+	{
+		IMAGE_Cancel_Upload(EINK_Get_Last_Error(), "refresh");
+		return;
+	}
+	const image_header_t header = {
+		.magic = IMAGE_HEADER_MAGIC,
+		.length = EINK_FRAME_BYTES,
+	};
+	ret = esp_partition_write(image_partition, 0, &header, sizeof(header));
+	if (ret != ESP_OK)
+	{
+		IMAGE_Cancel_Upload(ret, "storage");
+		return;
+	}
+	image_stored = true;
+	image_state = IMAGE_STATE_DONE;
+	ESP_LOGI(TAG, "首次引导图已显示并保存，后续上电保留画面");
 }
 
 /**
