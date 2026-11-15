@@ -16,6 +16,7 @@ SET(include_dirs
 
 SET(requires
 		esp_driver_gpio
+		esp_driver_ledc
 		esp_driver_spi
 		esp_wifi
 		esp_event

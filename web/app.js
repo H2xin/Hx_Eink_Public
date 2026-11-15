@@ -516,11 +516,13 @@ async function requestStatus() {
 				setTransferState('已完成', 'success', '图片已保存，屏幕刷新完成，可以继续上传。');
 				showMessage('屏幕刷新完成，可以继续选择下一张图片。');
 			} else if (status.state === 'error') {
-				const operations = {init: '存储初始化', receive: '图片传输', storage: '图片保存', refresh: '屏幕刷图'};
+				const operations = {init: '存储初始化', screen: '屏幕检测', receive: '图片传输', storage: '图片保存', refresh: '屏幕刷图'};
 				const operation = operations[status.error_stage] || '设备处理';
 				let title = `${operation}失败`;
 				let detail = '请查看设备日志，排查后重新上传。';
-				if (status.error === 'ESP_ERR_TIMEOUT') {
+				if (status.error_stage === 'screen') {
+					detail = '开机时未检测到屏幕回应。请检查屏幕供电、BUSY 接线和排线。';
+				} else if (status.error === 'ESP_ERR_TIMEOUT') {
 					title = `${operation}超时`;
 					if (status.error_stage === 'refresh') {
 						detail = '屏幕 BUSY 等待超过 60 秒。请检查屏幕供电、BUSY 接线与接口方向，排查后重新上传。';

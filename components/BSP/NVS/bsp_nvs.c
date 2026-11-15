@@ -10,10 +10,8 @@ void nvs_init(void)
 	if (ret == ESP_ERR_NVS_NO_FREE_PAGES ||
 		ret == ESP_ERR_NVS_NEW_VERSION_FOUND)
 	{
-		ESP_ERROR_CHECK(nvs_flash_erase()); // 擦除 NVS 中保存的全部数据
+		nvs_flash_erase(); // 擦除 NVS 中保存的全部数据
 		ret = nvs_flash_init();				// 擦除后重新初始化 NVS 分区
 	}
 	ESP_ERROR_CHECK(ret);
 }
-
-

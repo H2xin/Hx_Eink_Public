@@ -2,7 +2,6 @@
 #define BSP_WIFI_AP_H
 
 #include <string.h>
-#include "esp_check.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -13,7 +12,7 @@
 
 #define WIFI_AP_SSID "Hx_Eink"
 #define WIFI_AP_CHANNEL 1
-#define WIFI_AP_MAX_CONNECTIONS 2
+#define WIFI_AP_MAX_CONNECTIONS 1
 
 void WIFI_AP_Init(void);
 

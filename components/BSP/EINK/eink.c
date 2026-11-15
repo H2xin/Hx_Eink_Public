@@ -12,10 +12,10 @@ static esp_err_t eink_error;
 static DMA_ATTR uint8_t eink_buffer[EINK_BUFFER_BYTES];
 
 static esp_err_t EINK_Hardware_Init(void);
-static esp_err_t EINK_Controller_Init(void);
+static esp_err_t EINK_Controller_Init(uint32_t reset_timeout_ms);
 static bool EINK_Draw(const uint8_t *image, const eink_color_t *colors, size_t color_count);
-static esp_err_t EINK_Write_Command(uint8_t command);
-static esp_err_t EINK_Write_Data_Byte(uint8_t data);
+static void EINK_Write_Command(uint8_t command);
+static void EINK_Write_Data_Byte(uint8_t data);
 static esp_err_t EINK_Write_Frame(const uint8_t *image, const eink_color_t *colors, size_t color_count);
 static esp_err_t EINK_Refresh(void);
 
@@ -35,21 +35,26 @@ static void EINK_SPI_Pre_Transfer_callback(spi_transaction_t *transaction)
 }
 
 /**
- * @brief 初始化 SPI 和控制引脚，上电不复位控制器或刷新屏幕。
+ * @brief 初始化 SPI，复位检测 BUSY 应答，检测成功后让屏幕休眠。
  *
- * @note 在创建显示任务前调用一次，控制器在首次写屏时唤醒。
+ * @note 在创建显示任务前调用一次，检测期间保留屏幕原画面。
  */
 void EINK_Init(void)
 {
-	esp_err_t ret = EINK_Hardware_Init();
-	eink_error = ret;
-	if (ret != ESP_OK)
+	eink_error = EINK_Hardware_Init();
+	if (eink_error == ESP_OK)
 	{
-		ESP_LOGE(TAG, "JD7601 初始化失败：%s", esp_err_to_name(ret));
+		eink_error = EINK_Controller_Init(EINK_STARTUP_TIMEOUT_MS);
+	}
+	if (eink_error != ESP_OK)
+	{
+		ESP_LOGE(TAG, "屏幕初始化失败：%s", esp_err_to_name(eink_error));
 		return;
 	}
 
-	ESP_LOGI(TAG, "屏幕 SPI 就绪：%d x %d，等待图片", EINK_WIDTH, EINK_HEIGHT);
+	eink_ready = true;
+	EINK_Deep_Sleep();
+	ESP_LOGI(TAG, "开机屏幕检测通过：%d x %d，等待图片", EINK_WIDTH, EINK_HEIGHT);
 }
 
 /**
@@ -120,19 +125,11 @@ void EINK_Deep_Sleep(void)
 		return;
 	}
 
-	esp_err_t ret = EINK_Write_Command(0x07);
-	if (ret == ESP_OK)
-	{
-		ret = EINK_Write_Data_Byte(0xA5);
-	}
+	EINK_Write_Command(0x07);
+	EINK_Write_Data_Byte(0xA5);
 
 	/* 下一次写屏前重新复位控制器，SPI 总线继续保留。 */
 	eink_ready = false;
-	if (ret != ESP_OK)
-	{
-		ESP_LOGE(TAG, "屏幕休眠失败：%s", esp_err_to_name(ret));
-		return;
-	}
 
 	ESP_LOGI(TAG, "屏幕已休眠，保留当前画面");
 }
@@ -156,11 +153,10 @@ static bool EINK_Draw(const uint8_t *image, const eink_color_t *colors, size_t c
 	}
 	if (eink_ready == false)
 	{
-		esp_err_t ret = EINK_Controller_Init();
+		esp_err_t ret = EINK_Controller_Init(EINK_BUSY_TIMEOUT_MS);
 		if (ret != ESP_OK)
 		{
 			eink_error = ret;
-			ESP_LOGE(TAG, "唤醒屏幕失败：%s", esp_err_to_name(ret));
 			return false;
 		}
 		eink_ready = true;
@@ -189,15 +185,16 @@ static bool EINK_Draw(const uint8_t *image, const eink_color_t *colors, size_t c
  * @brief 等待屏幕空闲，超时时记录当前操作和 BUSY 引脚状态。
  *
  * @param[in] stage 当前等待阶段。
+ * @param[in] timeout_ms 本阶段最长等待时间，单位毫秒。
  * @return ESP_OK 表示空闲，ESP_ERR_TIMEOUT 表示等待超时。
  */
-static esp_err_t EINK_Wait_Busy(const char *stage)
+static esp_err_t EINK_Wait_Busy(const char *stage, uint32_t timeout_ms)
 {
 	const TickType_t start = xTaskGetTickCount();
 	while (gpio_get_level(EINK_BUSY_GPIO) == EINK_BUSY_LEVEL)
 	{
 		/* 使用经过的 tick 数比较，避免系统 tick 回绕影响超时判断。 */
-		if ((TickType_t)(xTaskGetTickCount() - start) >= pdMS_TO_TICKS(EINK_BUSY_TIMEOUT_MS))
+		if ((TickType_t)(xTaskGetTickCount() - start) >= pdMS_TO_TICKS(timeout_ms))
 		{
 			ESP_LOGE(TAG, "%s等待 BUSY 超时：GPIO%d=%d（0=忙，1=空闲）",
 					 stage, EINK_BUSY_GPIO, gpio_get_level(EINK_BUSY_GPIO));
@@ -213,9 +210,8 @@ static esp_err_t EINK_Wait_Busy(const char *stage)
  * @brief 发送一个 JD7601 命令字节。
  *
  * @param[in] command 命令编码。
- * @return SPI 传输结果。
  */
-static esp_err_t EINK_Write_Command(uint8_t command)
+static void EINK_Write_Command(uint8_t command)
 {
 	spi_transaction_t transaction = {
 		.flags = SPI_TRANS_USE_TXDATA,
@@ -223,16 +219,15 @@ static esp_err_t EINK_Write_Command(uint8_t command)
 		.tx_data = {command},
 		.user = NULL,
 	};
-	return spi_device_polling_transmit(eink_spi, &transaction);
+	spi_device_polling_transmit(eink_spi, &transaction);
 }
 
 /**
  * @brief 发送一个 JD7601 数据字节。
  *
  * @param[in] data 命令参数。
- * @return SPI 传输结果。
  */
-static esp_err_t EINK_Write_Data_Byte(uint8_t data)
+static void EINK_Write_Data_Byte(uint8_t data)
 {
 	spi_transaction_t transaction = {
 		.flags = SPI_TRANS_USE_TXDATA,
@@ -240,7 +235,7 @@ static esp_err_t EINK_Write_Data_Byte(uint8_t data)
 		.tx_data = {data},
 		.user = (void *)1,
 	};
-	return spi_device_polling_transmit(eink_spi, &transaction);
+	spi_device_polling_transmit(eink_spi, &transaction);
 }
 
 /**
@@ -299,8 +294,12 @@ static esp_err_t EINK_Write_Pixels(const uint8_t *image, uint8_t pixel_byte, siz
  */
 static esp_err_t EINK_Write_Frame(const uint8_t *image, const eink_color_t *colors, size_t color_count)
 {
-	ESP_RETURN_ON_ERROR(EINK_Write_Command(0x10), TAG, "发送写 RAM 命令失败");
-	ESP_RETURN_ON_ERROR(EINK_Wait_Busy("写屏准备"), TAG, "屏幕未准备好写入");
+	EINK_Write_Command(0x10);
+	esp_err_t ret = EINK_Wait_Busy("写屏准备", EINK_BUSY_TIMEOUT_MS);
+	if (ret != ESP_OK)
+	{
+		return ret;
+	}
 
 	if (image != NULL)
 	{
@@ -311,8 +310,11 @@ static esp_err_t EINK_Write_Frame(const uint8_t *image, const eink_color_t *colo
 	for (size_t i = 0; i < color_count; i++)
 	{
 		uint8_t pixel_byte = (uint8_t)((colors[i] << 4) | colors[i]);
-		ESP_RETURN_ON_ERROR(EINK_Write_Pixels(NULL, pixel_byte, bytes_per_color),
-							TAG, "发送色块像素失败");
+		ret = EINK_Write_Pixels(NULL, pixel_byte, bytes_per_color);
+		if (ret != ESP_OK)
+		{
+			return ret;
+		}
 	}
 
 	return ESP_OK;
@@ -321,30 +323,38 @@ static esp_err_t EINK_Write_Frame(const uint8_t *image, const eink_color_t *colo
 /**
  * @brief 按 JD7601 时序开启高压、刷新屏幕并关闭高压。
  *
- * @return 刷新过程中的通信或超时结果。
+ * @return 刷新过程中 BUSY 等待结果。
  */
 static esp_err_t EINK_Refresh(void)
 {
-	ESP_RETURN_ON_ERROR(EINK_Write_Command(0x04), TAG, "发送上电命令失败");
-	ESP_RETURN_ON_ERROR(EINK_Wait_Busy("高压上电"), TAG, "高压上电未完成");
+	EINK_Write_Command(0x04);
+	esp_err_t ret = EINK_Wait_Busy("高压上电", EINK_BUSY_TIMEOUT_MS);
+	if (ret != ESP_OK)
+	{
+		return ret;
+	}
 	vTaskDelay(pdMS_TO_TICKS(10));
 
-	ESP_RETURN_ON_ERROR(EINK_Write_Command(0x12), TAG, "发送刷新命令失败");
-	ESP_RETURN_ON_ERROR(EINK_Write_Data_Byte(0x00), TAG, "发送刷新参数失败");
+	EINK_Write_Command(0x12);
+	EINK_Write_Data_Byte(0x00);
 	vTaskDelay(pdMS_TO_TICKS(10));
-	ESP_RETURN_ON_ERROR(EINK_Wait_Busy("画面刷新"), TAG, "画面刷新未完成");
+	ret = EINK_Wait_Busy("画面刷新", EINK_BUSY_TIMEOUT_MS);
+	if (ret != ESP_OK)
+	{
+		return ret;
+	}
 
-	ESP_RETURN_ON_ERROR(EINK_Write_Command(0x02), TAG, "发送断电命令失败");
-	ESP_RETURN_ON_ERROR(EINK_Write_Data_Byte(0x00), TAG, "发送断电参数失败");
-	ESP_RETURN_ON_ERROR(EINK_Wait_Busy("高压断电"), TAG, "高压断电未完成");
+	EINK_Write_Command(0x02);
+	EINK_Write_Data_Byte(0x00);
+	ret = EINK_Wait_Busy("高压断电", EINK_BUSY_TIMEOUT_MS);
 	vTaskDelay(pdMS_TO_TICKS(20));
-	return ESP_OK;
+	return ret;
 }
 
 /**
- * @brief 配置四线 SPI 和控制引脚，保留屏幕当前画面。
+ * @brief 配置控制引脚并创建 SPI 资源，初始化结果由 EINK_Init 统一处理。
  *
- * @return 初始化过程中的通信或超时结果。
+ * @return SPI 总线或设备创建结果。
  */
 static esp_err_t EINK_Hardware_Init(void)
 {
@@ -363,12 +373,12 @@ static esp_err_t EINK_Hardware_Init(void)
 	};
 	gpio_config(&output_config);
 
-	/* BUSY 由屏幕驱动，低电平表示忙。 */
+	/* BUSY 由屏幕驱动，弱下拉使未接屏或断线时保持忙电平。 */
 	gpio_config_t input_config = {
 		.pin_bit_mask = (1ULL << EINK_BUSY_GPIO), // 忙闲状态输入
 		.mode = GPIO_MODE_INPUT,				  // 读取屏幕状态
 		.pull_up_en = GPIO_PULLUP_DISABLE,		  // 关闭内部上拉
-		.pull_down_en = GPIO_PULLDOWN_DISABLE,	  // 关闭内部下拉
+		.pull_down_en = GPIO_PULLDOWN_ENABLE,	  // 断线时读取低电平
 		.intr_type = GPIO_INTR_DISABLE,			  // 使用任务轮询
 	};
 	gpio_config(&input_config);
@@ -382,8 +392,11 @@ static esp_err_t EINK_Hardware_Init(void)
 		.quadhd_io_num = -1,				  // 不使用四线数据总线
 		.max_transfer_sz = EINK_BUFFER_BYTES, // 单次最多发送 4096 字节
 	};
-	ESP_RETURN_ON_ERROR(spi_bus_initialize(EINK_SPI_HOST, &bus_config, SPI_DMA_CH_AUTO),
-						TAG, "初始化 SPI 总线失败");
+	esp_err_t ret = spi_bus_initialize(EINK_SPI_HOST, &bus_config, SPI_DMA_CH_AUTO);
+	if (ret != ESP_OK)
+	{
+		return ret;
+	}
 
 	/* JD7601 使用 SPI mode 0，时钟 2MHz。 */
 	spi_device_interface_config_t device_config = {
@@ -394,19 +407,16 @@ static esp_err_t EINK_Hardware_Init(void)
 		.pre_cb = EINK_SPI_Pre_Transfer_callback, // 传输前设置 DC
 		.flags = SPI_DEVICE_NO_DUMMY,			  // 不插入 dummy 时钟
 	};
-	ESP_RETURN_ON_ERROR(spi_bus_add_device(EINK_SPI_HOST, &device_config, &eink_spi),
-						TAG, "注册 JD7601 SPI 设备失败");
-	ESP_LOGI(TAG, "引脚 SDA=%d CLK=%d CS=%d DC=%d RST=%d BUSY=%d",
-			 EINK_SDA_GPIO, EINK_CLK_GPIO, EINK_CS_GPIO, EINK_DC_GPIO, EINK_RST_GPIO, EINK_BUSY_GPIO);
-	return ESP_OK;
+	return spi_bus_add_device(EINK_SPI_HOST, &device_config, &eink_spi);
 }
 
 /**
- * @brief 写屏前复位并初始化 JD7601，可从屏幕休眠状态重新启动。
+ * @brief 复位并初始化 JD7601，可从屏幕休眠状态重新启动。
  *
- * @return 控制器初始化过程中的通信或 BUSY 超时结果。
+ * @param[in] reset_timeout_ms 等待复位后 BUSY 拉高的时间，单位毫秒。
+ * @return 控制器复位后的 BUSY 等待结果。
  */
-static esp_err_t EINK_Controller_Init(void)
+static esp_err_t EINK_Controller_Init(uint32_t reset_timeout_ms)
 {
 	/**硬件复位与控制器初始化**/
 	gpio_set_level(EINK_RST_GPIO, 0);
@@ -417,10 +427,14 @@ static esp_err_t EINK_Controller_Init(void)
 	vTaskDelay(pdMS_TO_TICKS(20));
 	gpio_set_level(EINK_RST_GPIO, 1);
 	vTaskDelay(pdMS_TO_TICKS(10));
-	ESP_RETURN_ON_ERROR(EINK_Wait_Busy("硬件复位"), TAG, "屏幕复位未完成");
+	esp_err_t ret = EINK_Wait_Busy("硬件复位", reset_timeout_ms);
+	if (ret != ESP_OK)
+	{
+		return ret;
+	}
 	vTaskDelay(pdMS_TO_TICKS(10));
 
-	ESP_RETURN_ON_ERROR(EINK_Write_Command(0xE9), TAG, "发送初始化命令失败");
-	ESP_RETURN_ON_ERROR(EINK_Write_Data_Byte(0x01), TAG, "发送初始化参数失败");
+	EINK_Write_Command(0xE9);
+	EINK_Write_Data_Byte(0x01);
 	return ESP_OK;
 }

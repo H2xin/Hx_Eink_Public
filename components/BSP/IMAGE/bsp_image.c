@@ -22,12 +22,12 @@ typedef struct
 } image_header_t;
 
 /**
- * @brief 定位图片分区；没有完整图片时预约首次引导，已有图片时保留画面。
+ * @brief 定位图片分区，记录开机屏幕故障，屏幕就绪后按保存标记安排首次引导。
  */
 void IMAGE_Init(void)
 {
 	image_partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
-		ESP_PARTITION_SUBTYPE_DATA_UNDEFINED, "image");
+											   ESP_PARTITION_SUBTYPE_DATA_UNDEFINED, "image");
 	if (image_partition == NULL)
 	{
 		IMAGE_Cancel_Upload(ESP_ERR_NOT_FOUND, "init");
@@ -44,6 +44,16 @@ void IMAGE_Init(void)
 	if (header.magic == IMAGE_HEADER_MAGIC && header.length == EINK_FRAME_BYTES)
 	{
 		image_stored = true;
+	}
+
+	ret = EINK_Get_Last_Error();
+	if (ret != ESP_OK)
+	{
+		IMAGE_Cancel_Upload(ret, "screen");
+		return;
+	}
+	if (image_stored == true)
+	{
 		ESP_LOGI(TAG, "已有完整图片，上电保留原画面");
 	}
 	else
@@ -69,13 +79,11 @@ void IMAGE_Show_Startup(void)
 	/**保存首次引导像素**/
 	image_state = IMAGE_STATE_REFRESHING;
 	esp_err_t ret = esp_partition_erase_range(image_partition, 0, IMAGE_ERASE_BYTES);
-	if (ret != ESP_OK)
+	if (ret == ESP_OK)
 	{
-		IMAGE_Cancel_Upload(ret, "storage");
-		return;
+		ret = esp_partition_write(image_partition, IMAGE_DATA_OFFSET, welcome_raw_start,
+								  EINK_FRAME_BYTES);
 	}
-	ret = esp_partition_write(image_partition, IMAGE_DATA_OFFSET, welcome_raw_start,
-		EINK_FRAME_BYTES);
 	if (ret != ESP_OK)
 	{
 		IMAGE_Cancel_Upload(ret, "storage");
@@ -161,8 +169,12 @@ esp_err_t IMAGE_Begin_Upload(void)
 esp_err_t IMAGE_Write_Chunk(const uint8_t *data, size_t length)
 {
 	static const bool valid_color[16] = {
-		[0x0] = true, [0x1] = true, [0x2] = true,
-		[0x3] = true, [0x5] = true, [0x6] = true,
+		[0x0] = true,
+		[0x1] = true,
+		[0x2] = true,
+		[0x3] = true,
+		[0x5] = true,
+		[0x6] = true,
 	};
 	for (size_t i = 0; i < length; i++)
 	{
@@ -174,7 +186,7 @@ esp_err_t IMAGE_Write_Chunk(const uint8_t *data, size_t length)
 	}
 
 	esp_err_t ret = esp_partition_write(image_partition, IMAGE_DATA_OFFSET + image_received_bytes,
-		data, length);
+										data, length);
 	if (ret != ESP_OK)
 	{
 		IMAGE_Cancel_Upload(ret, "storage");
@@ -234,7 +246,7 @@ void IMAGE_Show(void)
 	const void *pixels;
 	esp_partition_mmap_handle_t mapping;
 	esp_err_t ret = esp_partition_mmap(image_partition, IMAGE_DATA_OFFSET, EINK_FRAME_BYTES,
-		ESP_PARTITION_MMAP_DATA, &pixels, &mapping);
+									   ESP_PARTITION_MMAP_DATA, &pixels, &mapping);
 	if (ret != ESP_OK)
 	{
 		IMAGE_Cancel_Upload(ret, "storage");

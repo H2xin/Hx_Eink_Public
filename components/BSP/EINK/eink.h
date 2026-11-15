@@ -8,7 +8,6 @@
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "esp_attr.h"
-#include "esp_check.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -30,6 +29,7 @@
 #define EINK_BUFFER_BYTES 4096
 #define EINK_BUSY_LEVEL 0
 #define EINK_BUSY_TIMEOUT_MS 60000
+#define EINK_STARTUP_TIMEOUT_MS 1500
 
 /* 每像素四位，一个字节存放两个像素；色值与配套示例一致。 */
 typedef enum

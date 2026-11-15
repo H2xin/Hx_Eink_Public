@@ -204,20 +204,14 @@ void HTTP_Server_Init(void)
 	};
 	for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++)
 	{
-		ret = httpd_register_uri_handler(server, &routes[i]);
-		if (ret != ESP_OK)
-		{
-			ESP_LOGE(TAG, "注册 HTTP 接口 %s 失败：%s", routes[i].uri, esp_err_to_name(ret));
-			httpd_stop(server);
-			return;
-		}
+		httpd_register_uri_handler(server, &routes[i]);
 	}
 
 	ESP_LOGI(TAG, "HTTP 服务已启动：http://192.168.4.1，单次接收等待 %u 秒", (unsigned)config.recv_wait_timeout);
 }
 
 /**
- * @brief 读取一段 HTTP 请求体，统计实际字节和等待，失败时记录停止位置。
+ * @brief 读取一段 HTTP 请求体，统计实际字节和等待，接收结果交给业务入口处理。
  *
  * @param[in] request 当前传输请求。
  * @param[out] destination HTTP 任务独占的接收缓冲区。
@@ -244,17 +238,6 @@ static int HTTP_Read_Chunk(httpd_req_t *request, uint8_t *destination, size_t le
 	if (received > 0)
 	{
 		times->received_bytes += received;
-	}
-	else
-	{
-		const char *reason = "连接中断";
-		if (received == HTTPD_SOCK_ERR_TIMEOUT)
-		{
-			reason = "等待超时";
-		}
-		ESP_LOGW(TAG, "%s 接收停止：%s，已接收 %u/%u 字节，本次等待 %u ms，累计接收等待 %u ms，SDK 返回 %d",
-			request->uri, reason, (unsigned)times->received_bytes, (unsigned)request->content_len,
-			(unsigned)(waited * portTICK_PERIOD_MS), (unsigned)(times->receive_ticks * portTICK_PERIOD_MS), received);
 	}
 	return received;
 }
