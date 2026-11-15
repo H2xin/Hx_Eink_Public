@@ -1,6 +1,13 @@
 import {PANEL_WIDTH, PANEL_HEIGHT, FRAME_BYTES, adjustPixels, quantizePixels, packFrame, encodeFrame} from './image.js';
 
 const fileInput = document.querySelector('#file');
+const imageButtons = [document.querySelector('#choose-image'), document.querySelector('#replace-image')];
+const compositionButton = document.querySelector('#toggle-composition');
+const compositionHint = document.querySelector('#composition-hint');
+const previews = document.querySelector('#previews');
+const editor = document.querySelector('#editor');
+const editorTabs = [...document.querySelectorAll('#editor-tabs [role="tab"]')];
+const imageMessage = document.querySelector('#image-message');
 const fitInput = document.querySelector('#fit');
 const ditherInput = document.querySelector('#dither');
 const ditherStrengthInput = document.querySelector('#dither-strength');
@@ -53,6 +60,10 @@ for (const canvas of [originalCanvas, previewCanvas]) {
 function updateControls() {
 	const editing = processing || uploading || pointers.size > 0;
 	fileInput.disabled = editing;
+	for (const button of imageButtons) {
+		button.disabled = editing;
+	}
+	compositionButton.disabled = sourceImage === null || editing;
 	for (const control of [fitInput, ditherInput, zoomInput, rotationInput, rotateLeftButton,
 		rotateRightButton, resetButton, brightnessInput, contrastInput, saturationInput, resetTonesButton]) {
 		control.disabled = sourceImage === null || editing;
@@ -67,6 +78,18 @@ function updateControls() {
 function showMessage(text, error = false) {
 	message.textContent = text;
 	message.classList.toggle('error', error);
+}
+
+function showImageMessage(text, error = false) {
+	imageMessage.textContent = text;
+	imageMessage.hidden = text.length === 0;
+	imageMessage.classList.toggle('error', error);
+}
+
+function setCompositionMode(active) {
+	originalCanvas.classList.toggle('composing', active);
+	compositionButton.textContent = active ? '完成调整' : '调整构图';
+	compositionHint.hidden = !active;
 }
 
 function setTransferState(label, kind, detail) {
@@ -159,7 +182,8 @@ function renderPreview() {
 	previewCanvas.getContext('2d').putImageData(new ImageData(result.preview, PANEL_WIDTH, PANEL_HEIGHT), 0, 0);
 	imageCodes = result.codes;
 	previewMilliseconds = performance.now() - started;
-	document.querySelector('#previews').classList.add('has-image');
+	previews.classList.add('has-image');
+	editor.hidden = false;
 	updateControls();
 }
 
@@ -168,11 +192,10 @@ function schedulePreview() {
 	renderComposition();
 	imageCodes = null;
 	updateControls();
-	showMessage('正在更新六色预览…');
 	clearTimeout(previewTimer);
 	previewTimer = setTimeout(() => {
 		renderPreview();
-		showMessage('预览已更新，点击确认后才会上传。');
+		showImageMessage('');
 	}, 120);
 }
 
@@ -190,54 +213,139 @@ function resetTones() {
 	ditherStrengthInput.value = 100;
 }
 
-fileInput.addEventListener('change', () => {
+for (const button of imageButtons) {
+	button.addEventListener('click', () => fileInput.click());
+}
+compositionButton.addEventListener('click', () => {
+	setCompositionMode(!originalCanvas.classList.contains('composing'));
+});
+
+function selectEditorTab(selectedTab) {
+	for (const tab of editorTabs) {
+		const selected = tab === selectedTab;
+		tab.setAttribute('aria-selected', selected);
+		tab.tabIndex = selected ? 0 : -1;
+		document.getElementById(tab.getAttribute('aria-controls')).hidden = !selected;
+	}
+}
+
+for (const tab of editorTabs) {
+	tab.addEventListener('click', () => selectEditorTab(tab));
+	tab.addEventListener('keydown', event => {
+		const targets = {
+			ArrowLeft: editorTabs.find(other => other !== tab),
+			ArrowRight: editorTabs.find(other => other !== tab),
+			Home: editorTabs[0],
+			End: editorTabs[editorTabs.length - 1]
+		};
+		const selectedTab = targets[event.key];
+		if (selectedTab) {
+			event.preventDefault();
+			selectEditorTab(selectedTab);
+			selectedTab.focus();
+		}
+	});
+}
+
+function decodeImage(url) {
+	return new Promise((resolve, reject) => {
+		const image = new Image();
+		image.onload = () => resolve(image);
+		image.onerror = reject;
+		image.src = url;
+	});
+}
+
+// 对象 URL 解码失败时，读取文件内容并按实际 PNG 或 JPEG 文件头修正类型。
+async function loadSelectedImage(file) {
+	if (file.size === 0) {
+		throw new Error('读图失败。选中的文件是空的，请选择保存在手机上的原图。');
+	}
+	let url;
+	try {
+		url = URL.createObjectURL(file);
+		return await decodeImage(url);
+	} catch {
+		// 文件选择器提供的类型可能缺失或标错，留给下面的读取流程判断。
+	} finally {
+		if (url) {
+			URL.revokeObjectURL(url);
+		}
+	}
+
+	const dataUrl = await new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		const fail = () => reject(new Error('读图失败。浏览器未能读取文件内容，请先把原图保存到手机本地再选择。'));
+		reader.onload = () => resolve(reader.result);
+		reader.onerror = fail;
+		reader.onabort = fail;
+		try {
+			reader.readAsDataURL(file);
+		} catch {
+			fail();
+		}
+	});
+	const start = dataUrl.indexOf(',') + 1;
+	const header = atob(dataUrl.slice(start, start + 12));
+	let format;
+	if (header.startsWith('\x89PNG\r\n\x1a\n')) {
+		format = 'png';
+	} else if (header.startsWith('\xff\xd8\xff')) {
+		format = 'jpeg';
+	}
+	try {
+		const imageUrl = format ? `data:image/${format};base64,${dataUrl.slice(start)}` : dataUrl;
+		return await decodeImage(imageUrl);
+	} catch {
+		const label = format ? ` ${format.toUpperCase()} 图片` : '图片';
+		throw new Error(`读图失败。文件已读取，但浏览器无法解码这张${label}。请在相册中打开后重新导出。`);
+	}
+}
+
+fileInput.addEventListener('change', async () => {
 	const file = fileInput.files[0];
 	if (!file) {
 		return;
 	}
 	processing = true;
 	clearTimeout(previewTimer);
+	setCompositionMode(false);
 	resetTransform();
 	resetTones();
 	sourceImage = null;
 	imageCodes = null;
+	previews.classList.remove('has-image');
+	editor.hidden = true;
 	fileName.textContent = file.name;
+	fileName.hidden = false;
 	updateControls();
-	showMessage('正在读取图片并生成六色预览…');
-	const url = URL.createObjectURL(file);
-	const image = new Image();
-	image.onload = () => {
-		sourceImage = image;
-		try {
-			renderPreview();
-			showMessage('预览已生成。确认画面后，点击“确认上传并刷新”。');
-		} catch (error) {
-			imageCodes = null;
-			showMessage('图片处理失败，请换一张图片重试。', true);
-		} finally {
-			URL.revokeObjectURL(url);
-			processing = false;
-			updateControls();
+	showImageMessage('正在读取图片…');
+	try {
+		sourceImage = await loadSelectedImage(file);
+		showImageMessage('正在生成六色预览…');
+		renderPreview();
+		showImageMessage('');
+	} catch (error) {
+		if (sourceImage === null) {
+			showImageMessage(error.message || '读图失败。请选择保存在手机上的原图重试。', true);
+		} else {
+			showImageMessage('生成六色预览失败。可尝试缩小图片尺寸后重新选择。', true);
 		}
-	};
-	image.onerror = () => {
-		URL.revokeObjectURL(url);
+		sourceImage = null;
+		imageCodes = null;
+	} finally {
+		// 读取和预览期间保留文件选择，完成后清空以便重试同一文件。
+		fileInput.value = '';
 		processing = false;
-		for (const canvas of [originalCanvas, previewCanvas]) {
-			canvas.getContext('2d').clearRect(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
-		}
-		document.querySelector('#previews').classList.remove('has-image');
-		showMessage('浏览器无法读取这张图片，请使用 JPG、PNG 或 WebP 图片。', true);
 		updateControls();
-	};
-	image.src = url;
+	}
 });
 
 for (const control of [fitInput, ditherInput]) {
 	control.addEventListener('change', () => {
 		if (sourceImage !== null) {
 			renderPreview();
-			showMessage('预览已更新，点击确认后才会上传。');
+			showImageMessage('');
 		}
 	});
 }
@@ -249,7 +357,7 @@ for (const control of [zoomInput, rotationInput, brightnessInput, contrastInput,
 resetTonesButton.addEventListener('click', () => {
 	resetTones();
 	renderPreview();
-	showMessage('已重置亮度、对比度、饱和度和抖动强度，点击确认后才会上传。');
+	showImageMessage('已重置亮度、对比度、饱和度和抖动强度，点击确认后才会上传。');
 });
 
 function normalizeAngle(angle) {
@@ -272,7 +380,7 @@ for (const [button, delta] of [[rotateLeftButton, -90], [rotateRightButton, 90]]
 resetButton.addEventListener('click', () => {
 	resetTransform();
 	renderPreview();
-	showMessage('已重置图片位置、缩放和旋转，点击确认后才会上传。');
+	showImageMessage('已重置图片位置、缩放和旋转，点击确认后才会上传。');
 });
 
 // 指针换算为屏幕像素，单指和双指使用同一组坐标。
@@ -301,7 +409,8 @@ function beginGesture() {
 }
 
 originalCanvas.addEventListener('pointerdown', event => {
-	if (sourceImage === null || processing || uploading || event.button !== 0 || pointers.size >= 2) {
+	if (!originalCanvas.classList.contains('composing') || processing || uploading ||
+		event.button !== 0 || pointers.size >= 2) {
 		return;
 	}
 	pointers.set(event.pointerId, pointerPosition(event));
@@ -351,12 +460,12 @@ for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture']) {
 		gesture = null;
 		originalCanvas.classList.remove('dragging');
 		renderPreview();
-		showMessage('预览已更新，点击确认后才会上传。');
+		showImageMessage('');
 	});
 }
 
 originalCanvas.addEventListener('wheel', event => {
-	if (sourceImage === null || processing || uploading) {
+	if (!originalCanvas.classList.contains('composing') || processing || uploading) {
 		return;
 	}
 	event.preventDefault();
@@ -446,6 +555,7 @@ async function requestStatus() {
 
 // 测速与正常上传使用同一份无损编码数据，仅切换接收端的处理路径。
 function sendImage(testOnly) {
+	setCompositionMode(false);
 	const encoded = encodeFrame(packFrame(imageCodes));
 	const payload = encoded.payload;
 	const started = performance.now();
