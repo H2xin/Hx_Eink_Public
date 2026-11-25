@@ -1,7 +1,7 @@
 import {PANEL_WIDTH, PANEL_HEIGHT, FRAME_BYTES, adjustPixels, quantizePixels, packFrame, encodeFrame} from './image.js';
 
 const fileInput = document.querySelector('#file');
-const imageButtons = [document.querySelector('#choose-image'), document.querySelector('#replace-image')];
+const imageButtons = [...document.querySelectorAll('#choose-preview, #replace-image')];
 const sampleButton = document.querySelector('#use-sample');
 const sampleImage = document.querySelector('#sample-image');
 const viewModes = [...document.querySelectorAll('input[name="preview-mode"]')];
@@ -186,14 +186,56 @@ function renderComposition() {
 	document.querySelector('#dither-strength-value').value = `${ditherStrengthInput.value}%`;
 }
 
-// 原图和六色预览使用相同构图，确认上传时直接打包此处的像素。
+// 只在网页上混合相邻墨点，减轻六色画布缩放时出现的网纹。
+function softenPreview(pixels) {
+	const rowBytes = PANEL_WIDTH * 4;
+	const horizontal = new Uint16Array(pixels.length);
+
+	// 对横向和纵向各使用一次 [1, 4, 6, 4, 1] 加权，边缘重复最外侧像素。
+	for (let y = 0; y < PANEL_HEIGHT; y++) {
+		const row = y * rowBytes;
+		for (let x = 0; x < PANEL_WIDTH; x++) {
+			const center = row + x * 4;
+			const leftOuter = row + Math.max(0, x - 2) * 4;
+			const leftInner = row + Math.max(0, x - 1) * 4;
+			const rightInner = row + Math.min(PANEL_WIDTH - 1, x + 1) * 4;
+			const rightOuter = row + Math.min(PANEL_WIDTH - 1, x + 2) * 4;
+			for (let channel = 0; channel < 3; channel++) {
+				horizontal[center + channel] = pixels[leftOuter + channel] +
+					4 * pixels[leftInner + channel] + 6 * pixels[center + channel] +
+					4 * pixels[rightInner + channel] + pixels[rightOuter + channel];
+			}
+		}
+	}
+	for (let y = 0; y < PANEL_HEIGHT; y++) {
+		const row = y * rowBytes;
+		const topOuter = Math.max(0, y - 2) * rowBytes;
+		const topInner = Math.max(0, y - 1) * rowBytes;
+		const bottomInner = Math.min(PANEL_HEIGHT - 1, y + 1) * rowBytes;
+		const bottomOuter = Math.min(PANEL_HEIGHT - 1, y + 2) * rowBytes;
+		for (let x = 0; x < rowBytes; x += 4) {
+			for (let channel = 0; channel < 3; channel++) {
+				const offset = x + channel;
+				pixels[row + offset] = (horizontal[topOuter + offset] +
+					4 * horizontal[topInner + offset] + 6 * horizontal[row + offset] +
+					4 * horizontal[bottomInner + offset] + horizontal[bottomOuter + offset]) / 256;
+			}
+		}
+	}
+}
+
+// 网页绘制混合后的预览，上传直接打包六色量化生成的原生墨色码。
 function renderPreview() {
 	const started = performance.now();
 	clearTimeout(previewTimer);
 	renderComposition();
 	const context = originalCanvas.getContext('2d');
 	const input = context.getImageData(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
-	const result = quantizePixels(input.data, ditherInput.checked, Number(ditherStrengthInput.value) / 100);
+	const strength = Number(ditherStrengthInput.value) / 100;
+	const result = quantizePixels(input.data, ditherInput.checked, strength);
+	if (ditherInput.checked && strength > 0) {
+		softenPreview(result.preview);
+	}
 	previewCanvas.getContext('2d').putImageData(new ImageData(result.preview, PANEL_WIDTH, PANEL_HEIGHT), 0, 0);
 	imageCodes = result.codes;
 	previewMilliseconds = performance.now() - started;
@@ -388,7 +430,7 @@ async function selectImage(file) {
 
 fileInput.addEventListener('change', () => selectImage(fileInput.files[0]));
 sampleButton.addEventListener('click', () => {
-	const url = sampleImage.src;
+	const url = sampleImage.dataset.src;
 	const bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), character => character.charCodeAt(0));
 	selectImage(new File([bytes], '幻想庭院.webp', {type: 'image/webp'}));
 });
