@@ -13,57 +13,49 @@ export const PALETTE = [
 ];
 export const INK_CODES = [0, 1, 2, 3, 5, 6];
 
-const [blackInk, whiteInk, , redInk, blueInk] = PALETTE;
-const redInkRG = redInk[0] - redInk[1];
-const redInkBG = redInk[2] - redInk[1];
-const blueInkRG = blueInk[0] - blueInk[1];
-const blueInkBG = blueInk[2] - blueInk[1];
-const chromaDeterminant = redInkRG * blueInkBG - redInkBG * blueInkRG;
+const [blackInk, whiteInk, , redInk, blueInk, greenInk] = PALETTE;
 
 function luma(r, g, b) {
 	return r * 0.2126 + g * 0.7152 + b * 0.0722;
 }
 
-const blackLuma = luma(...blackInk);
-const whiteLuma = luma(...whiteInk);
-const redLuma = luma(...redInk);
-const blueLuma = luma(...blueInk);
-
-// 排除蓝分量很少的红色和红分量很少的蓝色，淡紫边缘平滑过渡。
-function magentaBlend(redChroma, blueChroma) {
-	const minimum = Math.max(10, Math.max(redChroma, blueChroma) / 8);
-	const overlap = Math.min(redChroma, blueChroma) - minimum;
-	return Math.max(0, Math.min(1, overlap / (38 - minimum)));
+function ramp(value, start, width) {
+	return Math.max(0, Math.min(1, (value - start) / width));
 }
 
-// 紫色和玫红的红、蓝分量同时高于绿。沿原色相压缩饱和度，
-// 让该颜色落在红墨、蓝墨和黑白墨能混出的范围，再交给误差扩散。
-function fitMagentaToPalette(work, offset) {
-	const r = work[offset];
-	const g = work[offset + 1];
-	const b = work[offset + 2];
-	const redChroma = r - g;
-	const blueChroma = b - g;
-	const blend = magentaBlend(redChroma, blueChroma);
-	if (blend === 0) {
-		return;
-	}
-	const redWeight = (blueInkBG * redChroma - blueInkRG * blueChroma) / chromaDeterminant;
-	const blueWeight = (redInkRG * blueChroma - redInkBG * redChroma) / chromaDeterminant;
-	const colorWeight = redWeight + blueWeight;
-	const colorLuma = redWeight * redLuma + blueWeight * blueLuma;
-	const targetLuma = Math.max(blackLuma, Math.min(whiteLuma, luma(r, g, b)));
-	// 给黑白留出足够的比例，按可用亮度求饱和度上限。
-	const scale = Math.min(1,
-		(targetLuma - blackLuma) / (colorLuma - colorWeight * blackLuma),
-		(whiteLuma - targetLuma) / (colorWeight * whiteLuma - colorLuma));
-	const whiteWeight = (targetLuma - blackLuma - scale * (colorLuma - colorWeight * blackLuma)) /
-		(whiteLuma - blackLuma);
-	const blackWeight = 1 - scale * colorWeight - whiteWeight;
-	for (let channel = 0; channel < 3; channel++) {
-		const mapped = scale * (redInk[channel] * redWeight + blueInk[channel] * blueWeight)
-			+ whiteInk[channel] * whiteWeight + blackInk[channel] * blackWeight;
-		work[offset + channel] += blend * (mapped - work[offset + channel]);
+const blackLuma = luma(...blackInk);
+const whiteLuma = luma(...whiteInk);
+
+// 色度取 R-G 与 B-G；两种彩墨的系数给出源颜色需要的混合方向。
+function inkPair(a, b) {
+	const ax = a[0] - a[1], ay = a[2] - a[1];
+	const bx = b[0] - b[1], by = b[2] - b[1];
+	return {a, b, ax, ay, bx, by, det: ax * by - bx * ay, la: luma(...a), lb: luma(...b)};
+}
+
+const magentaInks = inkPair(redInk, blueInk);
+const cyanInks = inkPair(greenInk, blueInk);
+
+function magentaBlend(redChroma, blueChroma) {
+	const minimum = Math.max(10, Math.max(redChroma, blueChroma) / 8);
+	return ramp(Math.min(redChroma, blueChroma), minimum, 38 - minimum);
+}
+
+// 沿色相方向压缩超出墨色范围的饱和度，用余下的黑白墨维持亮度。
+function fitInkPair(rgb, pair, blend) {
+	const x = rgb[0] - rgb[1], y = rgb[2] - rgb[1];
+	const a = (pair.by * x - pair.bx * y) / pair.det;
+	const b = (pair.ax * y - pair.ay * x) / pair.det;
+	if (a <= 0 || b <= 0) return;
+	const light = a * (pair.la - blackLuma) + b * (pair.lb - blackLuma);
+	const dark = a * (whiteLuma - pair.la) + b * (whiteLuma - pair.lb);
+	const tone = Math.max(blackLuma, Math.min(whiteLuma, luma(rgb[0], rgb[1], rgb[2])));
+	const scale = Math.min(1, (tone - blackLuma) / light, (whiteLuma - tone) / dark);
+	const white = (tone - blackLuma - scale * light) / (whiteLuma - blackLuma);
+	const black = 1 - scale * (a + b) - white;
+	for (let c = 0; c < 3; c++) {
+		const mapped = scale * (a * pair.a[c] + b * pair.b[c]) + white * whiteInk[c] + black * blackInk[c];
+		rgb[c] += blend * (mapped - rgb[c]);
 	}
 }
 
@@ -89,70 +81,79 @@ export function adjustPixels(rgba, brightness, contrast, saturation) {
 // RGB 六色匹配及 Floyd–Steinberg 误差扩散，默认 100% 保留完整渐变层次。
 export function quantizePixels(rgba, dither, strength = 1) {
 	const count = PANEL_WIDTH * PANEL_HEIGHT;
-	const work = new Float32Array(count * 3);
 	const preview = new Uint8ClampedArray(count * 4);
 	const codes = new Uint8Array(count);
 	const useDither = dither === true && strength > 0;
-	for (let i = 0; i < count; i++) {
-		work[i * 3] = rgba[i * 4];
-		work[i * 3 + 1] = rgba[i * 4 + 1];
-		work[i * 3 + 2] = rgba[i * 4 + 2];
-		if (useDither) {
-			fitMagentaToPalette(work, i * 3);
-		}
-	}
-
+	const target = new Float32Array(3);
+	const penalty = new Float32Array(PALETTE.length);
+	// 两行误差缓冲，首尾各留一个像素承接扩散到画面外的误差。
+	let row = new Float32Array((PANEL_WIDTH + 2) * 3);
+	let next = new Float32Array(row.length);
 	for (let y = 0; y < PANEL_HEIGHT; y++) {
 		for (let x = 0; x < PANEL_WIDTH; x++) {
 			const i = y * PANEL_WIDTH + x;
-			const r = Math.max(0, Math.min(255, work[i * 3]));
-			const g = Math.max(0, Math.min(255, work[i * 3 + 1]));
-			const b = Math.max(0, Math.min(255, work[i * 3 + 2]));
+			const offset = (x + 1) * 3;
+			const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
+			target[0] = r;
+			target[1] = g;
+			target[2] = b;
+			if (useDither) {
+				const spread = Math.max(r, g, b) - Math.min(r, g, b);
+				const gray = 1 - ramp(spread, 2, 12);
+				const warm = ramp(r - g, 7, 20) * ramp(g - b, 3, 12);
+				const purple = magentaBlend(r - g, b - g);
+				const cyan = ramp(Math.min(g - r, b - r), 15, 40) * ramp(Math.min(g, b), 85, 60)
+					* ramp((g - r) / Math.max(1, b - r), 0.6, 0.3);
+				// 最大 RGB 距离为 3 × 255²。纯灰排除彩墨；暖肤色只抑制蓝、绿，边缘逐渐放开。
+				const exclude = 3 * 255 ** 2 + 1;
+				const purplePenalty = Math.max(0, 2 * purple - 1) * 39200;
+				penalty[2] = gray * exclude + purplePenalty;
+				penalty[3] = gray * exclude;
+				penalty[4] = Math.max(gray, warm) * exclude;
+				penalty[5] = penalty[4] + purplePenalty;
+				if (gray > 0) {
+					const white = ramp(luma(r, g, b), blackLuma, whiteLuma - blackLuma);
+					for (let c = 0; c < 3; c++) {
+						const neutral = blackInk[c] + white * (whiteInk[c] - blackInk[c]);
+						target[c] += gray * (neutral - target[c]);
+					}
+				}
+				if (purple > 0) fitInkPair(target, magentaInks, purple);
+				if (cyan > 0) fitInkPair(target, cyanInks, cyan);
+				for (let c = 0; c < 3; c++) {
+					target[c] = Math.max(0, Math.min(255, target[c] + row[offset + c]));
+				}
+			}
 			let selected = 0;
 			let nearest = Infinity;
-			let yellowGreenPenalty = 0;
-			if (useDither) {
-				const source = i * 4;
-				const green = rgba[source + 1];
-				const blend = magentaBlend(rgba[source] - green, rgba[source + 2] - green);
-				// 降低强玫紫区域的黄绿倾向，抖动强度调低时也优先用红蓝混色。
-				yellowGreenPenalty = Math.max(0, 2 * blend - 1) * 39200;
-			}
 			for (let c = 0; c < PALETTE.length; c++) {
-				let distance = (r - PALETTE[c][0]) ** 2 +
-					(g - PALETTE[c][1]) ** 2 + (b - PALETTE[c][2]) ** 2;
-				if (INK_CODES[c] === 2 || INK_CODES[c] === 6) {
-					distance += yellowGreenPenalty;
-				}
+				const ink = PALETTE[c];
+				const distance = (target[0] - ink[0]) ** 2 + (target[1] - ink[1]) ** 2
+					+ (target[2] - ink[2]) ** 2 + penalty[c];
 				if (distance < nearest) {
 					nearest = distance;
 					selected = c;
 				}
 			}
 			codes[i] = INK_CODES[selected];
-			preview[i * 4] = PALETTE[selected][0];
-			preview[i * 4 + 1] = PALETTE[selected][1];
-			preview[i * 4 + 2] = PALETTE[selected][2];
-			preview[i * 4 + 3] = 255;
-			if (useDither) {
-				const error = [(r - PALETTE[selected][0]) * strength,
-					(g - PALETTE[selected][1]) * strength, (b - PALETTE[selected][2]) * strength];
-				for (let channel = 0; channel < 3; channel++) {
-					if (x + 1 < PANEL_WIDTH) {
-						work[(i + 1) * 3 + channel] += error[channel] * 7 / 16;
-					}
-					if (y + 1 < PANEL_HEIGHT) {
-						if (x > 0) {
-							work[(i + PANEL_WIDTH - 1) * 3 + channel] += error[channel] * 3 / 16;
-						}
-						work[(i + PANEL_WIDTH) * 3 + channel] += error[channel] * 5 / 16;
-						if (x + 1 < PANEL_WIDTH) {
-							work[(i + PANEL_WIDTH + 1) * 3 + channel] += error[channel] / 16;
-						}
-					}
+			const ink = PALETTE[selected];
+			for (let c = 0; c < 3; c++) {
+				preview[i * 4 + c] = ink[c];
+				if (useDither) {
+					const j = offset + c;
+					const error = (target[c] - ink[c]) * strength / 16;
+					row[j + 3] += error * 7;
+					next[j - 3] += error * 3;
+					next[j] += error * 5;
+					next[j + 3] += error;
 				}
 			}
+			preview[i * 4 + 3] = 255;
 		}
+		const previous = row;
+		row = next;
+		next = previous;
+		next.fill(0);
 	}
 	return {preview, codes};
 }

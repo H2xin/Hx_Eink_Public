@@ -22,6 +22,8 @@ const resetButton = document.querySelector('#reset');
 const brightnessInput = document.querySelector('#brightness');
 const contrastInput = document.querySelector('#contrast');
 const saturationInput = document.querySelector('#saturation');
+const sliderFields = [zoomInput, rotationInput, brightnessInput, contrastInput, saturationInput, ditherStrengthInput]
+	.map(range => [range, document.getElementById(range.id + '-value')]);
 const resetTonesButton = document.querySelector('#reset-tones');
 const confirmButton = document.querySelector('#confirm');
 const transferTestButton = document.querySelector('#transfer-test');
@@ -72,6 +74,7 @@ function updateControls() {
 		control.disabled = sourceImage === null || editing;
 	}
 	ditherStrengthInput.disabled = sourceImage === null || editing || ditherInput.checked === false;
+	for (const [range, field] of sliderFields) field.disabled = range.disabled;
 	confirmButton.disabled = imageCodes === null || connected === false || deviceBusy || editing || statusRequest !== null;
 	transferTestButton.disabled = confirmButton.disabled;
 	// 后台轮询保持按钮外观稳定，重复查询由 requestStatus 的入口拦截。
@@ -178,12 +181,9 @@ function renderComposition() {
 	context.fillStyle = '#ffffff';
 	context.fillRect(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
 	context.restore();
-	document.querySelector('#zoom-value').value = `${zoomInput.value}%`;
-	document.querySelector('#rotation-value').value = `${rotationInput.value}°`;
-	document.querySelector('#brightness-value').value = `${brightnessInput.value}%`;
-	document.querySelector('#contrast-value').value = `${contrastInput.value}%`;
-	document.querySelector('#saturation-value').value = `${saturationInput.value}%`;
-	document.querySelector('#dither-strength-value').value = `${ditherStrengthInput.value}%`;
+	for (const [range, field] of sliderFields) {
+		if (document.activeElement !== field) field.value = range.value;
+	}
 }
 
 // 只在网页上混合相邻墨点，减轻六色画布缩放时出现的网纹。
@@ -444,8 +444,28 @@ for (const control of [fitInput, ditherInput]) {
 	});
 }
 
-for (const control of [zoomInput, rotationInput, brightnessInput, contrastInput, saturationInput, ditherStrengthInput]) {
-	control.addEventListener('input', schedulePreview);
+for (const [range, field] of sliderFields) {
+	range.addEventListener('input', schedulePreview);
+	// 输入中允许暂时留空、键入负号或小数点，有效值立即更新预览。
+	field.addEventListener('input', () => {
+		if (field.value !== '' && field.validity.valid && field.valueAsNumber !== range.valueAsNumber) {
+			range.value = field.value;
+			schedulePreview();
+		}
+	});
+	field.addEventListener('blur', () => {
+		const previous = range.value;
+		// 滑杆负责上下限及步长取整，空输入恢复当前值。
+		if (Number.isFinite(field.valueAsNumber)) range.value = field.value;
+		field.value = range.value;
+		if (range.value !== previous) schedulePreview();
+	});
+	field.addEventListener('keydown', event => {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			field.blur();
+		}
+	});
 }
 
 resetTonesButton.addEventListener('click', () => {

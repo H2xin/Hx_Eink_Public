@@ -145,10 +145,12 @@
 		.control, .slider, .switch-row { min-height: 44px; font-size: 14px; }
 		.control { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; }
 		select { width: 100%; min-width: 0; min-height: 44px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--quiet); color: var(--text); cursor: pointer; }
-		.slider { display: grid; grid-template-columns: 4em minmax(0, 1fr) 3.5em; align-items: center; gap: 7px; }
+		.slider { display: grid; grid-template-columns: 4em minmax(0, 1fr) 5.5rem; align-items: center; gap: 10px; }
 		.slider input { width: 100%; min-width: 0; min-height: 38px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 		.slider input:disabled { cursor: default; }
-		.slider output { color: var(--muted); text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
+		.transform-row { grid-template-columns: auto minmax(0, 1fr) 5.5rem; gap: 10px; }
+		.slider-value { display: flex; align-items: center; padding: 0 7px; gap: 2px; border: 1px solid var(--border); border-radius: 9px; color: var(--muted); }
+		.slider-value input { min-height: 44px; border: 0; background: transparent; color: var(--text); text-align: right; font-size: 16px; font-variant-numeric: tabular-nums; cursor: text; }
 		.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; }
 		.switch-row input { position: relative; appearance: none; width: 44px; height: 25px; margin: 0; border: 1px solid #9ba39d; border-radius: 20px; background: #cfd4cf; cursor: pointer; }
 		.switch-row input::before { content: ""; position: absolute; top: 2px; left: 2px; width: 19px; height: 19px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #20253842; }
@@ -298,8 +300,16 @@
 					<section id="composition-controls" class="editor-group" role="tabpanel" aria-labelledby="composition-tab">
 						<div class="editor-controls">
 							<label class="control">适配 <select id="fit" disabled><option value="contain">完整显示，保留白边</option><option value="cover">填满屏幕，居中裁剪</option></select></label>
-							<label class="slider" for="zoom">缩放 <input id="zoom" type="range" min="25" max="400" step="0.1" value="100" disabled><output id="zoom-value" for="zoom">100%</output></label>
-							<label class="slider" for="rotation">旋转 <input id="rotation" type="range" min="-180" max="180" step="0.1" value="0" disabled><output id="rotation-value" for="rotation">0°</output></label>
+							<div class="slider transform-row">
+								<label for="zoom">缩放</label>
+								<input id="zoom" type="range" min="25" max="400" step="0.1" value="100" disabled>
+								<label class="slider-value"><input id="zoom-value" type="number" inputmode="decimal" enterkeyhint="done" min="25" max="400" step="0.1" value="100" aria-label="缩放百分比" disabled><span aria-hidden="true">%</span></label>
+							</div>
+							<div class="slider transform-row">
+								<label for="rotation">旋转</label>
+								<input id="rotation" type="range" min="-180" max="180" step="1" value="0" disabled>
+								<label class="slider-value"><input id="rotation-value" type="number" enterkeyhint="done" min="-180" max="180" step="1" value="0" aria-label="旋转角度" disabled><span aria-hidden="true">°</span></label>
+							</div>
 							<button id="toggle-composition" type="button" class="secondary" aria-controls="original" aria-pressed="false" disabled>移动原图</button>
 							<p id="composition-hint" class="hint" hidden>拖动或用方向键移动。滚轮可缩放，双指可缩放和旋转。</p>
 							<div class="edit-actions">
@@ -312,10 +322,26 @@
 					<section id="color-controls" class="editor-group" role="tabpanel" aria-labelledby="color-tab" hidden>
 						<div class="editor-controls">
 							<label class="switch-row">六色抖动 <input id="dither" type="checkbox" role="switch" checked disabled></label>
-							<label class="slider" for="brightness">亮度 <input id="brightness" type="range" min="-100" max="100" step="1" value="0" disabled><output id="brightness-value" for="brightness">0%</output></label>
-							<label class="slider" for="contrast">对比度 <input id="contrast" type="range" min="0" max="200" step="1" value="100" disabled><output id="contrast-value" for="contrast">100%</output></label>
-							<label class="slider" for="saturation">饱和度 <input id="saturation" type="range" min="0" max="200" step="1" value="100" disabled><output id="saturation-value" for="saturation">100%</output></label>
-							<label class="slider" for="dither-strength">抖动强度 <input id="dither-strength" type="range" min="0" max="100" step="1" value="100" disabled><output id="dither-strength-value" for="dither-strength">100%</output></label>
+							<div class="slider">
+								<label for="brightness">亮度</label>
+								<input id="brightness" type="range" min="-100" max="100" step="1" value="0" disabled>
+								<label class="slider-value"><input id="brightness-value" type="number" enterkeyhint="done" min="-100" max="100" step="1" value="0" aria-label="亮度百分比" disabled><span aria-hidden="true">%</span></label>
+							</div>
+							<div class="slider">
+								<label for="contrast">对比度</label>
+								<input id="contrast" type="range" min="0" max="200" step="1" value="100" disabled>
+								<label class="slider-value"><input id="contrast-value" type="number" inputmode="numeric" enterkeyhint="done" min="0" max="200" step="1" value="100" aria-label="对比度百分比" disabled><span aria-hidden="true">%</span></label>
+							</div>
+							<div class="slider">
+								<label for="saturation">饱和度</label>
+								<input id="saturation" type="range" min="0" max="200" step="1" value="100" disabled>
+								<label class="slider-value"><input id="saturation-value" type="number" inputmode="numeric" enterkeyhint="done" min="0" max="200" step="1" value="100" aria-label="饱和度百分比" disabled><span aria-hidden="true">%</span></label>
+							</div>
+							<div class="slider">
+								<label for="dither-strength">抖动强度</label>
+								<input id="dither-strength" type="range" min="0" max="100" step="1" value="100" disabled>
+								<label class="slider-value"><input id="dither-strength-value" type="number" inputmode="numeric" enterkeyhint="done" min="0" max="100" step="1" value="100" aria-label="抖动强度百分比" disabled><span aria-hidden="true">%</span></label>
+							</div>
 							<div class="edit-actions"><button id="reset-tones" type="button" class="text-button" disabled>重置色彩</button></div>
 						</div>
 					</section>
