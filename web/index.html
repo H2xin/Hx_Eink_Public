@@ -196,12 +196,23 @@
 			.stage-header, .panel-header { min-height: 60px; }
 			.has-image .stage { margin-inline: -6px; }
 			.stage-body { padding: 4px; }
-			.previews[data-view="compare"] .canvases { grid-template-columns: minmax(0, 1fr); }
-			.canvases { gap: 10px; }
+			.canvases { gap: 6px; }
+			.slider input[type="range"] { touch-action: pan-y; }
 		}
-		@media (max-width: 700px) and (min-height: 640px) and (max-aspect-ratio: 3/4) {
-			:root:has(.has-image[data-orientation="landscape"]:not([data-view="compare"])) { scroll-padding-top: calc(66.667vw + 136px); }
-			.has-image[data-orientation="landscape"]:not([data-view="compare"]) .stage { position: sticky; top: 0; z-index: 1; }
+		@media (max-width: 700px) and (min-height: 350px) {
+			:root {
+				--mobile-image-height: clamp(76px, calc(62dvh - 144px), 420px);
+				--mobile-frame-height: min(calc((100vw - 26px) * 2 / 3), var(--mobile-image-height));
+			}
+			:root:has(.has-image) { scroll-padding-top: calc(var(--mobile-frame-height) + 156px); }
+			:root:has(.has-image[data-orientation="portrait"]) { --mobile-frame-height: min(calc((100vw - 26px) * 3 / 2), var(--mobile-image-height)); }
+			:root:has(.has-image[data-view="compare"]) { --mobile-frame-height: min(calc((100vw - 32px) / 3), var(--mobile-image-height)); }
+			:root:has(.has-image[data-orientation="portrait"][data-view="compare"]) { --mobile-frame-height: min(calc((100vw - 32px) * 3 / 4), var(--mobile-image-height)); }
+			.has-image .stage { position: sticky; top: 0; z-index: 1; }
+			.has-image .canvas-wrap { max-width: calc(var(--mobile-frame-height) * 3 / 2); }
+			.has-image[data-orientation="portrait"] .canvas-wrap { max-width: calc(var(--mobile-frame-height) * 2 / 3); }
+			.has-image[data-view="compare"] figcaption { margin-top: 4px; }
+			:root:has(.has-image[data-view="compare"]) { scroll-padding-top: calc(var(--mobile-frame-height) + 180px); }
 		}
 		@media (prefers-reduced-motion: reduce) {
 			button, .switch-row input { transition: none; }
