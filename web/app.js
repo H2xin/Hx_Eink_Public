@@ -12,6 +12,7 @@ const editor = document.querySelector('#editor');
 const editorTabs = [...document.querySelectorAll('#editor-tabs [role="tab"]')];
 const imageMessage = document.querySelector('#image-message');
 const fitInput = document.querySelector('#fit');
+const orientationInput = document.querySelector('#orientation');
 const ditherInput = document.querySelector('#dither');
 const ditherStrengthInput = document.querySelector('#dither-strength');
 const zoomInput = document.querySelector('#zoom');
@@ -30,6 +31,9 @@ const transferTestButton = document.querySelector('#transfer-test');
 const retryButton = document.querySelector('#retry');
 const originalCanvas = document.querySelector('#original');
 const previewCanvas = document.querySelector('#preview');
+const panelCanvas = document.createElement('canvas');
+panelCanvas.width = PANEL_WIDTH;
+panelCanvas.height = PANEL_HEIGHT;
 const deviceBadge = document.querySelector('#device-state');
 const progress = document.querySelector('#progress');
 const fileName = document.querySelector('#filename');
@@ -69,7 +73,7 @@ function updateControls() {
 		button.disabled = editing;
 	}
 	compositionButton.disabled = sourceImage === null || editing;
-	for (const control of [fitInput, ditherInput, zoomInput, rotationInput, rotateLeftButton,
+	for (const control of [orientationInput, fitInput, ditherInput, zoomInput, rotationInput, rotateLeftButton,
 		rotateRightButton, resetButton, brightnessInput, contrastInput, saturationInput, resetTonesButton]) {
 		control.disabled = sourceImage === null || editing;
 	}
@@ -147,12 +151,12 @@ function getFitScale(angle) {
 	const height = sourceImage.naturalHeight;
 	const cosine = Math.abs(Math.cos(angle));
 	const sine = Math.abs(Math.sin(angle));
-	let scale = Math.min(PANEL_WIDTH / (width * cosine + height * sine),
-		PANEL_HEIGHT / (width * sine + height * cosine));
+	let scale = Math.min(originalCanvas.width / (width * cosine + height * sine),
+		originalCanvas.height / (width * sine + height * cosine));
 	if (fitInput.value === 'cover') {
 		// 将屏幕四角反向旋转到原图坐标，保证居中填满时不露出白角。
-		scale = Math.max((PANEL_WIDTH * cosine + PANEL_HEIGHT * sine) / width,
-			(PANEL_WIDTH * sine + PANEL_HEIGHT * cosine) / height);
+		scale = Math.max((originalCanvas.width * cosine + originalCanvas.height * sine) / width,
+			(originalCanvas.width * sine + originalCanvas.height * cosine) / height);
 	}
 	return scale;
 }
@@ -160,18 +164,18 @@ function getFitScale(angle) {
 // 在固定屏幕画布上组合移动、缩放和旋转，超出画布的部分自动裁切。
 function renderComposition() {
 	const context = originalCanvas.getContext('2d', {willReadFrequently: true});
-	context.clearRect(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
+	context.clearRect(0, 0, originalCanvas.width, originalCanvas.height);
 	const angle = Number(rotationInput.value) * Math.PI / 180;
 	const scale = getFitScale(angle) * Number(zoomInput.value) / 100;
 	context.save();
-	context.translate(PANEL_WIDTH / 2 + offsetX, PANEL_HEIGHT / 2 + offsetY);
+	context.translate(originalCanvas.width / 2 + offsetX, originalCanvas.height / 2 + offsetY);
 	context.rotate(angle);
 	context.scale(scale, scale);
 	context.drawImage(sourceImage, -sourceImage.naturalWidth / 2, -sourceImage.naturalHeight / 2);
 	context.restore();
 	if (Number(brightnessInput.value) !== 0 || Number(contrastInput.value) !== 100 ||
 		Number(saturationInput.value) !== 100) {
-		const input = context.getImageData(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
+		const input = context.getImageData(0, 0, originalCanvas.width, originalCanvas.height);
 		adjustPixels(input.data, Number(brightnessInput.value), Number(contrastInput.value), Number(saturationInput.value));
 		context.putImageData(input, 0, 0);
 	}
@@ -179,7 +183,7 @@ function renderComposition() {
 	context.save();
 	context.globalCompositeOperation = 'destination-over';
 	context.fillStyle = '#ffffff';
-	context.fillRect(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
+	context.fillRect(0, 0, originalCanvas.width, originalCanvas.height);
 	context.restore();
 	for (const [range, field] of sliderFields) {
 		if (document.activeElement !== field) field.value = range.value;
@@ -229,14 +233,33 @@ function renderPreview() {
 	const started = performance.now();
 	clearTimeout(previewTimer);
 	renderComposition();
-	const context = originalCanvas.getContext('2d');
+	const portrait = orientationInput.value === 'portrait';
+	let context = originalCanvas.getContext('2d');
+	if (portrait) {
+		// 相框顺时针竖放：先把构图逆时针还原到面板行列，再按原有顺序量化和打包。
+		context = panelCanvas.getContext('2d', {willReadFrequently: true});
+		context.save();
+		context.setTransform(0, -1, 1, 0, 0, PANEL_HEIGHT);
+		context.drawImage(originalCanvas, 0, 0);
+		context.restore();
+	}
 	const input = context.getImageData(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
 	const strength = Number(ditherStrengthInput.value) / 100;
 	const result = quantizePixels(input.data, ditherInput.checked, strength);
 	if (ditherInput.checked && strength > 0) {
 		softenPreview(result.preview);
 	}
-	previewCanvas.getContext('2d').putImageData(new ImageData(result.preview, PANEL_WIDTH, PANEL_HEIGHT), 0, 0);
+	const output = previewCanvas.getContext('2d');
+	const pixels = new ImageData(result.preview, PANEL_WIDTH, PANEL_HEIGHT);
+	if (portrait) {
+		context.putImageData(pixels, 0, 0);
+		output.save();
+		output.setTransform(0, 1, -1, 0, PANEL_HEIGHT, 0);
+		output.drawImage(panelCanvas, 0, 0);
+		output.restore();
+	} else {
+		output.putImageData(pixels, 0, 0);
+	}
 	imageCodes = result.codes;
 	previewMilliseconds = performance.now() - started;
 	previews.classList.add('has-image');
@@ -435,6 +458,19 @@ sampleButton.addEventListener('click', () => {
 	selectImage(new File([bytes], '幻想庭院.webp', {type: 'image/webp'}));
 });
 
+orientationInput.addEventListener('change', () => {
+	const portrait = orientationInput.value === 'portrait';
+	for (const canvas of [originalCanvas, previewCanvas]) {
+		canvas.width = portrait ? PANEL_HEIGHT : PANEL_WIDTH;
+		canvas.height = portrait ? PANEL_WIDTH : PANEL_HEIGHT;
+	}
+	previews.dataset.orientation = orientationInput.value;
+	document.getElementById('display-size').textContent = `${originalCanvas.width} × ${originalCanvas.height} 像素`;
+	offsetX = 0;
+	offsetY = 0;
+	renderPreview();
+});
+
 for (const control of [fitInput, ditherInput]) {
 	control.addEventListener('change', () => {
 		if (sourceImage !== null) {
@@ -500,8 +536,8 @@ resetButton.addEventListener('click', () => {
 // 指针换算为屏幕像素，单指和双指使用同一组坐标。
 function pointerPosition(event) {
 	const bounds = originalCanvas.getBoundingClientRect();
-	return {x: (event.clientX - bounds.left) * PANEL_WIDTH / bounds.width,
-		y: (event.clientY - bounds.top) * PANEL_HEIGHT / bounds.height};
+	return {x: (event.clientX - bounds.left) * originalCanvas.width / bounds.width,
+		y: (event.clientY - bounds.top) * originalCanvas.height / bounds.height};
 }
 
 // 增减手指时重新记录基准；双指中点下的图片位置保持不变。
@@ -516,8 +552,8 @@ function beginGesture() {
 		lineAngle = Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x);
 	}
 	const imageAngle = Number(rotationInput.value) * Math.PI / 180;
-	gesture = {anchorX: center.x - PANEL_WIDTH / 2 - offsetX,
-		anchorY: center.y - PANEL_HEIGHT / 2 - offsetY, distance, lineAngle, delta: 0, imageAngle,
+	gesture = {anchorX: center.x - originalCanvas.width / 2 - offsetX,
+		anchorY: center.y - originalCanvas.height / 2 - offsetY, distance, lineAngle, delta: 0, imageAngle,
 		scale: getFitScale(imageAngle) * Number(zoomInput.value) / 100};
 	updateControls();
 }
@@ -554,9 +590,9 @@ originalCanvas.addEventListener('pointermove', event => {
 	const angle = Number(rotationInput.value) * Math.PI / 180;
 	const delta = angle - gesture.imageAngle;
 	const ratio = getFitScale(angle) * Number(zoomInput.value) / 100 / gesture.scale;
-	offsetX = center.x - PANEL_WIDTH / 2 -
+	offsetX = center.x - originalCanvas.width / 2 -
 		(gesture.anchorX * Math.cos(delta) - gesture.anchorY * Math.sin(delta)) * ratio;
-	offsetY = center.y - PANEL_HEIGHT / 2 -
+	offsetY = center.y - originalCanvas.height / 2 -
 		(gesture.anchorX * Math.sin(delta) + gesture.anchorY * Math.cos(delta)) * ratio;
 	schedulePreview();
 });

@@ -40,6 +40,7 @@
 		.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 		.topbar { border-bottom: 1px solid #dedee8; background: #ffffffad; backdrop-filter: blur(18px); }
 		.topbar-inner, main { max-width: 1200px; margin-inline: auto; padding-inline: 32px; }
+		body:has(.has-image) :is(.topbar-inner, main) { max-width: 1400px; }
 		.topbar-inner { display: flex; min-height: 64px; align-items: center; justify-content: space-between; gap: 12px; }
 		.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 750; letter-spacing: -.035em; }
 		.brand-mark { display: grid; width: 32px; height: 32px; flex: none; place-items: center; border-radius: 10px; background: linear-gradient(150deg,#a0daff,#5968df 52%,#5a3895); }
@@ -101,7 +102,7 @@
 		.stage-body {
 			display: grid;
 			min-width: 0;
-			padding: clamp(18px, 4vw, 46px);
+			padding: clamp(8px, 1.25vw, 18px);
 			background: var(--surface);
 		}
 		.canvas-wrap {
@@ -114,11 +115,12 @@
 			background: #faf9f2;
 		}
 		.canvases { display: grid; min-width: 0; align-items: start; gap: 16px; }
+		.previews[data-orientation="portrait"] .canvas-wrap { aspect-ratio: 2 / 3; max-width: 50svh; }
 		.previews:not(.has-image) .canvases, .has-image .sample-label, .has-image #use-sample, .previews:not(.has-image) #replace-image { display: none; }
 		.previews:not(.has-image) { grid-template-columns: 1fr; }
 		.previews[data-view="preview"] .original-panel, .previews[data-view="original"] .preview-panel { display: none; }
 		.previews[data-view="compare"] .canvases { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-		figure { max-width: 730px; min-width: 0; width: 100%; margin: 0 auto; }
+		figure { min-width: 0; width: 100%; margin: 0 auto; }
 		figcaption { display: none; margin-top: 9px; color: var(--muted); text-align: center; font-size: 13px; }
 		.previews[data-view="compare"] figcaption { display: block; }
 		canvas { display: block; width: 100%; height: 100%; }
@@ -184,7 +186,6 @@
 		@media (max-width: 900px) {
 			.topbar-inner, main { padding-inline: 24px; }
 			.previews { grid-template-columns: minmax(0, 1fr) minmax(255px, 285px); gap: 12px; }
-			.stage-body { padding: 20px; }
 		}
 		@media (max-width: 700px) {
 			.topbar-inner, main { padding-inline: 14px; }
@@ -193,13 +194,14 @@
 			.page-heading { margin-bottom: 14px; }
 			.previews { grid-template-columns: minmax(0, 1fr); }
 			.stage-header, .panel-header { min-height: 60px; }
-			.stage-body { padding: 14px; }
+			.has-image .stage { margin-inline: -6px; }
+			.stage-body { padding: 4px; }
+			.previews[data-view="compare"] .canvases { grid-template-columns: minmax(0, 1fr); }
 			.canvases { gap: 10px; }
 		}
-		@media (max-width: 700px) and (min-height: 640px) {
-			:root:has(.previews.has-image:not([data-view="compare"])) { scroll-padding-top: calc(148px + min(66.667vw - 38.667px, 25.333svh)); }
-			.has-image:not([data-view="compare"]) .stage { position: sticky; top: 0; z-index: 1; }
-			.has-image:not([data-view="compare"]) .canvas-wrap { width: min(100%, 38svh); }
+		@media (max-width: 700px) and (min-height: 640px) and (max-aspect-ratio: 3/4) {
+			:root:has(.has-image[data-orientation="landscape"]:not([data-view="compare"])) { scroll-padding-top: calc(66.667vw + 136px); }
+			.has-image[data-orientation="landscape"]:not([data-view="compare"]) .stage { position: sticky; top: 0; z-index: 1; }
 		}
 		@media (prefers-reduced-motion: reduce) {
 			button, .switch-row input { transition: none; }
@@ -244,12 +246,12 @@
 		<div class="page-heading">
 			<div><h1>电子相框</h1><p>请选择你喜欢的照片吧</p></div>
 			<div class="display-spec">
-				<span>720 × 480 像素</span>
+				<span id="display-size">720 × 480 像素</span>
 				<span class="ink-swatches" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></span>
 			</div>
 		</div>
 		<input id="file" type="file" accept="image/*,.jpg,.jpeg,.png,.webp" hidden>
-		<div id="previews" class="previews" data-view="preview">
+		<div id="previews" class="previews" data-view="preview" data-orientation="landscape">
 			<section class="card stage" aria-labelledby="stage-title">
 				<div class="stage-header">
 					<h2 id="stage-title">图像预览</h2>
@@ -299,6 +301,7 @@
 					</div>
 					<section id="composition-controls" class="editor-group" role="tabpanel" aria-labelledby="composition-tab">
 						<div class="editor-controls">
+							<label class="control">相框方向 <select id="orientation" disabled><option value="landscape">横向（720 × 480）</option><option value="portrait">纵向（480 × 720）</option></select></label>
 							<label class="control">适配 <select id="fit" disabled><option value="contain">完整显示，保留白边</option><option value="cover">填满屏幕，居中裁剪</option></select></label>
 							<div class="slider transform-row">
 								<label for="zoom">缩放</label>
