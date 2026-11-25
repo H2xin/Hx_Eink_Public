@@ -2,8 +2,6 @@ import {PANEL_WIDTH, PANEL_HEIGHT, FRAME_BYTES, adjustPixels, quantizePixels, pa
 
 const fileInput = document.querySelector('#file');
 const imageButtons = [...document.querySelectorAll('#choose-preview, #replace-image')];
-const sampleButton = document.querySelector('#use-sample');
-const sampleImage = document.querySelector('#sample-image');
 const viewModes = [...document.querySelectorAll('input[name="preview-mode"]')];
 const compositionButton = document.querySelector('#toggle-composition');
 const compositionHint = document.querySelector('#composition-hint');
@@ -68,7 +66,6 @@ for (const canvas of [originalCanvas, previewCanvas]) {
 function updateControls() {
 	const editing = processing || uploading || pointers.size > 0;
 	fileInput.disabled = editing;
-	sampleButton.disabled = editing;
 	for (const button of imageButtons) {
 		button.disabled = editing;
 	}
@@ -452,11 +449,6 @@ async function selectImage(file) {
 }
 
 fileInput.addEventListener('change', () => selectImage(fileInput.files[0]));
-sampleButton.addEventListener('click', () => {
-	const url = sampleImage.dataset.src;
-	const bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), character => character.charCodeAt(0));
-	selectImage(new File([bytes], '幻想庭院.webp', {type: 'image/webp'}));
-});
 
 orientationInput.addEventListener('change', () => {
 	const portrait = orientationInput.value === 'portrait';
