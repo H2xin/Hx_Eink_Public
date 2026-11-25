@@ -2,6 +2,9 @@ import {PANEL_WIDTH, PANEL_HEIGHT, FRAME_BYTES, adjustPixels, quantizePixels, pa
 
 const fileInput = document.querySelector('#file');
 const imageButtons = [document.querySelector('#choose-image'), document.querySelector('#replace-image')];
+const sampleButton = document.querySelector('#use-sample');
+const sampleImage = document.querySelector('#sample-image');
+const viewModes = [...document.querySelectorAll('input[name="preview-mode"]')];
 const compositionButton = document.querySelector('#toggle-composition');
 const compositionHint = document.querySelector('#composition-hint');
 const previews = document.querySelector('#previews');
@@ -25,7 +28,6 @@ const transferTestButton = document.querySelector('#transfer-test');
 const retryButton = document.querySelector('#retry');
 const originalCanvas = document.querySelector('#original');
 const previewCanvas = document.querySelector('#preview');
-const message = document.querySelector('#message');
 const deviceBadge = document.querySelector('#device-state');
 const progress = document.querySelector('#progress');
 const fileName = document.querySelector('#filename');
@@ -60,6 +62,7 @@ for (const canvas of [originalCanvas, previewCanvas]) {
 function updateControls() {
 	const editing = processing || uploading || pointers.size > 0;
 	fileInput.disabled = editing;
+	sampleButton.disabled = editing;
 	for (const button of imageButtons) {
 		button.disabled = editing;
 	}
@@ -75,20 +78,33 @@ function updateControls() {
 	retryButton.disabled = uploading;
 }
 
-function showMessage(text, error = false) {
-	message.textContent = text;
-	message.classList.toggle('error', error);
-}
-
 function showImageMessage(text, error = false) {
 	imageMessage.textContent = text;
 	imageMessage.hidden = text.length === 0;
 	imageMessage.classList.toggle('error', error);
 }
 
+// 切换显示方式不重新量化，两张画布始终来自同一次构图。
+function setPreviewMode(mode) {
+	previews.dataset.view = mode;
+	for (const option of viewModes) {
+		option.checked = option.value === mode;
+	}
+	if (mode === 'preview') {
+		setCompositionMode(false);
+	}
+}
+
 function setCompositionMode(active) {
 	originalCanvas.classList.toggle('composing', active);
-	compositionButton.textContent = active ? '完成调整' : '调整构图';
+	compositionButton.setAttribute('aria-pressed', String(active));
+	if (active) {
+		compositionButton.textContent = '完成移动';
+		originalCanvas.tabIndex = 0;
+	} else {
+		compositionButton.textContent = '移动原图';
+		originalCanvas.removeAttribute('tabindex');
+	}
 	compositionHint.hidden = !active;
 }
 
@@ -110,7 +126,6 @@ function showTransferError(title, detail, code) {
 	document.querySelector('#error-code').textContent = `错误码：${code}`;
 	errorPanel.hidden = false;
 	progress.hidden = true;
-	showMessage(detail, true);
 }
 
 function setConnected(value) {
@@ -216,8 +231,38 @@ function resetTones() {
 for (const button of imageButtons) {
 	button.addEventListener('click', () => fileInput.click());
 }
+for (const option of viewModes) {
+	option.addEventListener('change', () => setPreviewMode(option.value));
+}
+
 compositionButton.addEventListener('click', () => {
-	setCompositionMode(!originalCanvas.classList.contains('composing'));
+	const active = originalCanvas.classList.contains('composing') === false;
+	if (active && previews.dataset.view === 'preview') {
+		setPreviewMode('original');
+	}
+	setCompositionMode(active);
+	if (active) {
+		originalCanvas.focus();
+	} else if (previews.dataset.view === 'original') {
+		setPreviewMode('preview');
+	}
+});
+
+// 方向键给拖动提供等效的键盘操作。
+originalCanvas.addEventListener('keydown', event => {
+	const moves = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+	const direction = moves[event.key];
+	if (direction === undefined || originalCanvas.classList.contains('composing') === false) {
+		return;
+	}
+	event.preventDefault();
+	let step = 5;
+	if (event.shiftKey) {
+		step = 20;
+	}
+	offsetX += direction[0] * step;
+	offsetY += direction[1] * step;
+	schedulePreview();
 });
 
 function selectEditorTab(selectedTab) {
@@ -302,14 +347,13 @@ async function loadSelectedImage(file) {
 	}
 }
 
-fileInput.addEventListener('change', async () => {
-	const file = fileInput.files[0];
+async function selectImage(file) {
 	if (!file) {
 		return;
 	}
 	processing = true;
 	clearTimeout(previewTimer);
-	setCompositionMode(false);
+	setPreviewMode('preview');
 	resetTransform();
 	resetTones();
 	sourceImage = null;
@@ -325,6 +369,7 @@ fileInput.addEventListener('change', async () => {
 		showImageMessage('正在生成六色预览…');
 		renderPreview();
 		showImageMessage('');
+		viewModes[0].focus();
 	} catch (error) {
 		if (sourceImage === null) {
 			showImageMessage(error.message || '读图失败。请选择保存在手机上的原图重试。', true);
@@ -339,6 +384,13 @@ fileInput.addEventListener('change', async () => {
 		processing = false;
 		updateControls();
 	}
+}
+
+fileInput.addEventListener('change', () => selectImage(fileInput.files[0]));
+sampleButton.addEventListener('click', () => {
+	const url = sampleImage.src;
+	const bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), character => character.charCodeAt(0));
+	selectImage(new File([bytes], '幻想庭院.webp', {type: 'image/webp'}));
 });
 
 for (const control of [fitInput, ditherInput]) {
@@ -499,7 +551,6 @@ async function requestStatus() {
 			if (status.state === 'refreshing') {
 				setTransferState('刷图中', 'busy', '图片已保存，屏幕刷新通常需要几十秒，请保持供电。');
 				progress.removeAttribute('value');
-				showMessage('图片已保存，屏幕正在刷新，请稍候…');
 			} else if (status.state === 'receiving') {
 				const percent = Math.round(status.received * 100 / status.total);
 				setTransferState('传输中', 'busy', `设备已接收 ${percent}%，正在传输并保存图片。`);
@@ -507,14 +558,12 @@ async function requestStatus() {
 			} else {
 				setTransferState('等待刷图', 'busy', '图片已保存，正在等待刷图任务开始。');
 				progress.removeAttribute('value');
-				showMessage('设备已接收图片，正在准备刷新…');
 			}
 			pollTimer = setTimeout(requestStatus, 1000);
 		} else {
 			progress.hidden = true;
 			if (status.state === 'done') {
 				setTransferState('已完成', 'success', '图片已保存，屏幕刷新完成，可以继续上传。');
-				showMessage('屏幕刷新完成，可以继续选择下一张图片。');
 			} else if (status.state === 'error') {
 				const operations = {init: '存储初始化', screen: '屏幕检测', receive: '图片传输', storage: '图片保存', refresh: '屏幕刷图'};
 				const operation = operations[status.error_stage] || '设备处理';
@@ -535,10 +584,7 @@ async function requestStatus() {
 				}
 				showTransferError(title, detail, status.error);
 			} else {
-				setTransferState('空闲', 'idle', '等待确认上传，后续上电保留屏幕原有画面。');
-				if (imageCodes === null) {
-					showMessage('设备已连接。选择图片生成预览，后续上电保留屏幕原有画面。');
-				}
+				setTransferState('等待上传', 'idle', '');
 			}
 		}
 	} catch (error) {
@@ -573,7 +619,6 @@ function sendImage(testOnly) {
 	updateControls();
 	progress.hidden = false;
 	progress.value = 0;
-	showMessage('正在上传图片…');
 	const request = new XMLHttpRequest();
 	if (testOnly === true) {
 		request.open('POST', '/api/transfer-test');
@@ -589,10 +634,8 @@ function sendImage(testOnly) {
 		progress.removeAttribute('value');
 		if (testOnly === true) {
 			setTransferState('等待测速结果', 'busy', '数据已发送，等待设备接收统计。');
-			showMessage('数据已发送，等待测速结果…');
 		} else {
 			setTransferState('保存中', 'busy', '数据已发送，等待设备确认写入图片分区。');
-			showMessage('数据已发送，等待设备保存…');
 		}
 	};
 	request.upload.onload = waitingForSave;
@@ -601,7 +644,6 @@ function sendImage(testOnly) {
 			const percent = Math.round(event.loaded * 100 / payload.length);
 			progress.value = percent;
 			setTransferState('传输中', 'busy', `${percent}% · 已发送 ${(event.loaded / 1024).toFixed(1)} / ${(payload.length / 1024).toFixed(1)} KiB`);
-			showMessage(`正在上传图片：${percent}%`);
 			if (event.loaded === payload.length) {
 				waitingForSave();
 			}
@@ -635,11 +677,9 @@ function sendImage(testOnly) {
 			if (testOnly === true) {
 				progress.hidden = true;
 				setTransferState('测速完成', 'success', '仅接收数据，图片分区和屏幕未更新。');
-				showMessage('测速完成。可用“确认上传并刷新”对比同一份数据的正常上传耗时。');
 			} else {
 				deviceBusy = true;
 				setTransferState('等待刷图', 'busy', '图片已保存，正在等待刷图任务开始。');
-				showMessage('图片已保存，正在准备刷新…');
 				requestStatus();
 			}
 		} else {
