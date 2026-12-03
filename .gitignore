@@ -82,3 +82,7 @@ Desktop.ini
 *.workspace # General workspace files, can be from various tools
 *.suo       # Visual Studio Solution User Options
 *.sln.docstates # Visual Studio
+
+# Local development settings
+/AGENTS.md
+/.vscode/settings.json
