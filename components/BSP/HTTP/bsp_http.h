@@ -1,7 +1,10 @@
 #ifndef BSP_HTTP_H
 #define BSP_HTTP_H
 
+#include <inttypes.h>
+#include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "bsp_image.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -30,5 +33,6 @@ typedef struct
 } http_upload_times_t;
 
 void HTTP_Server_Init(void);
+void HTTP_Set_Battery_Percent(uint8_t percent);
 
 #endif /* BSP_HTTP_H */

@@ -4,7 +4,8 @@ SET(src_dirs
 		NVS
 		WIFI
 		HTTP
-		IMAGE)
+		IMAGE
+		ADC)
 
 SET(include_dirs
 		LED
@@ -12,7 +13,8 @@ SET(include_dirs
 		NVS
 		WIFI
 		HTTP
-		IMAGE)
+		IMAGE
+		ADC)
 
 SET(requires
 		esp_driver_gpio
@@ -24,6 +26,7 @@ SET(requires
 		esp_http_server
 		esp_partition
 		esp_common
+		esp_adc
 		freertos
 		nvs_flash
 		log)

@@ -1,4 +1,4 @@
-import {PANEL_WIDTH, PANEL_HEIGHT, FRAME_BYTES, adjustPixels, quantizePixels, packFrame, encodeFrame} from './image.js';
+import {PANEL_WIDTH, PANEL_HEIGHT, adjustPixels, quantizePixels, packFrame, unpackFrame, encodeFrame} from './image.js';
 
 const fileInput = document.querySelector('#file');
 const imageButtons = [...document.querySelectorAll('#choose-preview, #replace-image')];
@@ -33,12 +33,27 @@ const panelCanvas = document.createElement('canvas');
 panelCanvas.width = PANEL_WIDTH;
 panelCanvas.height = PANEL_HEIGHT;
 const deviceBadge = document.querySelector('#device-state');
+const batteryStatus = document.querySelector('#battery-status');
 const progress = document.querySelector('#progress');
 const fileName = document.querySelector('#filename');
 const transferState = document.querySelector('#transfer-state');
 const transferDetail = document.querySelector('#transfer-detail');
 const errorPanel = document.querySelector('#error-panel');
 const timing = document.querySelector('#timing');
+const album = document.querySelector('#album');
+const albumBody = document.querySelector('#album-body');
+const albumPhoto = document.querySelector('#album-photo');
+const albumPreviousButton = document.querySelector('#album-previous');
+const albumNextButton = document.querySelector('#album-next');
+const albumCount = document.querySelector('#album-count');
+const albumStatus = document.querySelector('#album-status');
+const albumCurrent = document.querySelector('#album-current');
+const albumShowButton = document.querySelector('#album-show');
+const albumReloadButton = document.querySelector('#album-retry');
+const albumDestination = document.querySelector('#album-destination');
+const albumSlot = document.querySelector('#album-slot');
+const albumCanvas = document.querySelector('#album-canvas');
+const albumPreviewStatus = document.querySelector('#album-preview-status');
 
 let sourceImage = null;
 let imageCodes = null;
@@ -49,7 +64,13 @@ let uploading = false;
 let pollTimer = null;
 let previewTimer = null;
 let statusRequest = null;
-let previewMilliseconds = 0;
+let batteryStatusLoaded = false;
+let pendingUploadTiming = null;
+let albumDirectory = null;
+let albumLoading = false;
+let albumShowPending = false;
+let albumShowing = 0;
+let albumPreviewRequest = null;
 let offsetX = 0;
 let offsetY = 0;
 const pointers = new Map();
@@ -76,11 +97,213 @@ function updateControls() {
 	}
 	ditherStrengthInput.disabled = sourceImage === null || editing || ditherInput.checked === false;
 	for (const [range, field] of sliderFields) field.disabled = range.disabled;
-	confirmButton.disabled = imageCodes === null || connected === false || deviceBusy || editing || statusRequest !== null;
-	transferTestButton.disabled = confirmButton.disabled;
+	const deviceUnavailable = !connected || deviceBusy || statusRequest !== null || albumShowPending || albumShowing !== 0;
+	transferTestButton.disabled = imageCodes === null || deviceUnavailable || editing;
+	albumDestination.hidden = album.hidden;
+	albumSlot.disabled = albumDirectory === null || deviceUnavailable || editing || albumLoading;
+	confirmButton.disabled = transferTestButton.disabled ||
+		(!album.hidden && (albumSlot.disabled || albumSlot.value === ''));
+	albumPhoto.disabled = !connected || uploading || albumLoading || albumBody.hidden;
+	albumPreviousButton.disabled = albumNextButton.disabled = albumPhoto.disabled || albumPhoto.options.length < 3;
+	albumShowButton.disabled = albumPhoto.value === '' || deviceUnavailable || uploading || albumLoading;
+	albumReloadButton.disabled = albumLoading || uploading;
 	// 后台轮询保持按钮外观稳定，重复查询由 requestStatus 的入口拦截。
 	retryButton.disabled = uploading;
 }
+
+function setAlbumStatus(text, error = false) {
+	albumStatus.textContent = text;
+	albumStatus.classList.toggle('error', error);
+}
+
+// 按完整 Unicode 字符截取 URI 编码，保证 UTF-8 文件名可读且请求头不超长。
+function encodeAlbumName(name) {
+	let encoded = '';
+	for (const character of name) {
+		const part = encodeURIComponent(character);
+		if (encoded.length + part.length > 192) {
+			break;
+		}
+		encoded += part;
+	}
+	return encoded;
+}
+
+function albumPhotoName(encodedName, slot) {
+	try {
+		return decodeURIComponent(encodedName) || `图片 ${slot}`;
+	} catch {
+		return `图片 ${slot}`;
+	}
+}
+
+// 目录和图片响应分别解码，超时覆盖整个响应体。
+async function fetchAlbum(path, {method = 'GET', raw = false, revision, controller = new AbortController()} = {}) {
+	const timeout = setTimeout(() => controller.abort(), raw ? 20000 : 8000);
+	try {
+		const headers = revision === undefined ? {} : {'X-Album-Revision': String(revision)};
+		const response = await fetch(path, {method, headers, cache: 'no-store', signal: controller.signal});
+		if (!response.ok) {
+			const body = await response.json().catch(() => null);
+			const error = new Error(body?.message || `请求失败（HTTP ${response.status}）`);
+			error.code = body?.code;
+			throw error;
+		}
+		if (raw) {
+			return new Uint8Array(await response.arrayBuffer());
+		}
+		return await response.json();
+	} finally {
+		clearTimeout(timeout);
+	}
+}
+
+function renderAlbum(destination) {
+	const slots = albumDirectory?.slots || [];
+	const shown = albumDirectory?.shown || 0;
+	const selected = Number(albumPhoto.value);
+	const photos = [new Option('请选择照片', '')];
+	const destinations = [new Option('请选择图片编号', '')];
+	let firstEmpty = 0;
+
+	for (const [index, photo] of slots.entries()) {
+		const slot = index + 1;
+		destinations.push(new Option(`图片 ${slot} · ${photo ? '已存' : '空'}`, slot));
+		if (!photo) {
+			if (firstEmpty === 0) firstEmpty = slot;
+			continue;
+		}
+		const label = photo.name === `图片 ${slot}` ? photo.name : `图片 ${slot} · ${photo.name}`;
+		photos.push(new Option(label, slot));
+	}
+	albumBody.hidden = photos.length === 1;
+	albumPhoto.replaceChildren(...photos);
+	albumPhoto.value = slots[selected - 1] ? selected : '';
+	albumCurrent.textContent = shown ? `当前显示 · 图片 ${shown}` : '';
+	albumCount.textContent = slots.length > 0 ? `${photos.length - 1} / ${slots.length}` : '';
+	albumSlot.replaceChildren(...destinations);
+	if (destination > 0 && destination <= slots.length) {
+		albumSlot.value = destination;
+	} else if (firstEmpty !== 0) {
+		albumSlot.value = firstEmpty;
+	}
+}
+
+async function loadAlbum({nextSlot = false, message = '', error = false, refreshPreview = false} = {}) {
+	if (album.hidden || albumLoading) {
+		return;
+	}
+	albumLoading = true;
+	albumReloadButton.hidden = true;
+	if (albumDirectory === null) setAlbumStatus('正在读取相册…');
+	updateControls();
+	const selected = Number(albumPhoto.value);
+	const previousRevision = albumDirectory?.slots[selected - 1]?.revision;
+	try {
+		const directory = await fetchAlbum('/api/album');
+		albumDirectory = {
+			shown: directory.shown,
+			slots: directory.slots.map((photo, index) => photo && {
+				name: albumPhotoName(photo.name, index + 1),
+				portrait: photo.portrait === 1,
+				revision: photo.revision,
+			}),
+		};
+		renderAlbum(nextSlot ? 0 : Number(albumSlot.value));
+		if (refreshPreview || previousRevision !== albumDirectory.slots[selected - 1]?.revision) {
+			previewAlbumPhoto();
+		}
+		const empty = albumDirectory.slots.every(photo => photo === null);
+		setAlbumStatus(message || (empty ? '相册还是空的。选好照片后，点「存入相册并更新显示」。' : ''), error);
+	} catch (problem) {
+		albumDirectory = null;
+		renderAlbum(0);
+		previewAlbumPhoto();
+		setAlbumStatus(problem.name === 'AbortError' ? '读取相册超时。' : '暂时无法读取相册。', true);
+		albumReloadButton.hidden = false;
+	} finally {
+		albumLoading = false;
+		updateControls();
+	}
+}
+
+async function previewAlbumPhoto() {
+	const slot = Number(albumPhoto.value);
+	const photo = albumDirectory?.slots[slot - 1];
+	albumPreviewRequest?.abort();
+	albumPreviewRequest = null;
+	albumCanvas.hidden = true;
+	albumPreviewStatus.classList.remove('error');
+	updateControls();
+	if (!photo) {
+		albumPreviewStatus.textContent = '选择照片后预览';
+		return;
+	}
+	const controller = new AbortController();
+	albumPreviewRequest = controller;
+	albumPreviewStatus.textContent = '正在读取照片…';
+	try {
+		const payload = await fetchAlbum(`/api/album/image?slot=${slot}`, {raw: true, revision: photo.revision, controller});
+		if (controller.signal.aborted) return;
+		albumCanvas.width = photo.portrait ? PANEL_HEIGHT : PANEL_WIDTH;
+		albumCanvas.height = photo.portrait ? PANEL_WIDTH : PANEL_HEIGHT;
+		albumCanvas.dataset.portrait = String(photo.portrait);
+		const pixels = unpackFrame(payload, photo.portrait);
+		softenPreview(pixels, albumCanvas.width, albumCanvas.height);
+		albumCanvas.getContext('2d').putImageData(new ImageData(pixels, albumCanvas.width, albumCanvas.height), 0, 0);
+		albumCanvas.hidden = false;
+		albumPreviewStatus.textContent = '';
+	} catch (error) {
+		if (albumPreviewRequest !== controller) return;
+		albumPreviewStatus.textContent = error.code === 'SLOT_CHANGED' ? '照片已更新。' :
+			error.name === 'AbortError' ? '照片读取超时。' : '暂时无法预览。';
+		albumPreviewStatus.classList.add('error');
+		albumReloadButton.hidden = false;
+	} finally {
+		if (albumPreviewRequest === controller) albumPreviewRequest = null;
+	}
+}
+
+function stepAlbumPhoto(direction) {
+	const count = albumPhoto.options.length - 1;
+	const current = albumPhoto.selectedIndex - 1;
+	if (current < 0) {
+		albumPhoto.selectedIndex = direction > 0 ? 1 : count;
+	} else {
+		albumPhoto.selectedIndex = (current + direction + count) % count + 1;
+	}
+	previewAlbumPhoto();
+}
+
+async function showAlbumPhoto() {
+	const slot = Number(albumPhoto.value);
+	const revision = albumDirectory.slots[slot - 1].revision;
+	albumShowPending = true;
+	setAlbumStatus('正在请求刷新相框…');
+	updateControls();
+	try {
+		await fetchAlbum(`/api/image/show?slot=${slot}`, {method: 'POST', revision});
+		albumShowing = slot;
+		deviceBusy = true;
+		setAlbumStatus('正在刷新墨水屏…');
+	} catch (error) {
+		if (error.code === 'SLOT_CHANGED') {
+			loadAlbum({message: '照片已更新，请重新确认要显示的图片。', error: true});
+		} else {
+			setAlbumStatus('无法确认刷屏请求，请检查设备状态。', true);
+		}
+	} finally {
+		albumShowPending = false;
+		requestStatus();
+	}
+}
+
+albumSlot.addEventListener('change', updateControls);
+albumReloadButton.addEventListener('click', () => loadAlbum({refreshPreview: true}));
+albumPhoto.addEventListener('change', previewAlbumPhoto);
+albumPreviousButton.addEventListener('click', () => stepAlbumPhoto(-1));
+albumNextButton.addEventListener('click', () => stepAlbumPhoto(1));
+albumShowButton.addEventListener('click', showAlbumPhoto);
 
 function showImageMessage(text, error = false) {
 	imageMessage.textContent = text;
@@ -188,19 +411,19 @@ function renderComposition() {
 }
 
 // 只在网页上混合相邻墨点，减轻六色画布缩放时出现的网纹。
-function softenPreview(pixels) {
-	const rowBytes = PANEL_WIDTH * 4;
+function softenPreview(pixels, width = PANEL_WIDTH, height = PANEL_HEIGHT) {
+	const rowBytes = width * 4;
 	const horizontal = new Uint16Array(pixels.length);
 
 	// 对横向和纵向各使用一次 [1, 4, 6, 4, 1] 加权，边缘重复最外侧像素。
-	for (let y = 0; y < PANEL_HEIGHT; y++) {
+	for (let y = 0; y < height; y++) {
 		const row = y * rowBytes;
-		for (let x = 0; x < PANEL_WIDTH; x++) {
+		for (let x = 0; x < width; x++) {
 			const center = row + x * 4;
 			const leftOuter = row + Math.max(0, x - 2) * 4;
 			const leftInner = row + Math.max(0, x - 1) * 4;
-			const rightInner = row + Math.min(PANEL_WIDTH - 1, x + 1) * 4;
-			const rightOuter = row + Math.min(PANEL_WIDTH - 1, x + 2) * 4;
+			const rightInner = row + Math.min(width - 1, x + 1) * 4;
+			const rightOuter = row + Math.min(width - 1, x + 2) * 4;
 			for (let channel = 0; channel < 3; channel++) {
 				horizontal[center + channel] = pixels[leftOuter + channel] +
 					4 * pixels[leftInner + channel] + 6 * pixels[center + channel] +
@@ -208,12 +431,12 @@ function softenPreview(pixels) {
 			}
 		}
 	}
-	for (let y = 0; y < PANEL_HEIGHT; y++) {
+	for (let y = 0; y < height; y++) {
 		const row = y * rowBytes;
 		const topOuter = Math.max(0, y - 2) * rowBytes;
 		const topInner = Math.max(0, y - 1) * rowBytes;
-		const bottomInner = Math.min(PANEL_HEIGHT - 1, y + 1) * rowBytes;
-		const bottomOuter = Math.min(PANEL_HEIGHT - 1, y + 2) * rowBytes;
+		const bottomInner = Math.min(height - 1, y + 1) * rowBytes;
+		const bottomOuter = Math.min(height - 1, y + 2) * rowBytes;
 		for (let x = 0; x < rowBytes; x += 4) {
 			for (let channel = 0; channel < 3; channel++) {
 				const offset = x + channel;
@@ -227,7 +450,6 @@ function softenPreview(pixels) {
 
 // 网页绘制混合后的预览，上传直接打包六色量化生成的原生墨色码。
 function renderPreview() {
-	const started = performance.now();
 	clearTimeout(previewTimer);
 	renderComposition();
 	const portrait = orientationInput.value === 'portrait';
@@ -258,7 +480,6 @@ function renderPreview() {
 		output.putImageData(pixels, 0, 0);
 	}
 	imageCodes = result.codes;
-	previewMilliseconds = performance.now() - started;
 	previews.classList.add('has-image');
 	editor.hidden = false;
 	updateControls();
@@ -615,9 +836,22 @@ originalCanvas.addEventListener('wheel', event => {
 	schedulePreview();
 }, {passive: false});
 
-async function requestStatus() {
+// 只在本页发起的上传中显示本次耗时。
+function showUploadTiming(stats, total, refresh) {
+	const rssi = Number.isFinite(stats.rssi) ? stats.rssi + ' dBm' : '—';
+	const receive = Number.isFinite(stats.receive_ms) ? stats.receive_ms + ' ms' : '—';
+	const erase = Number.isFinite(stats.erase_ms) ? stats.erase_ms + ' ms' : '—';
+	timing.textContent = [
+		'总耗时：' + total,
+		'WiFi 信号强度：' + rssi,
+		'屏幕刷新：' + refresh,
+		'数据传输：' + receive + ' · 擦除：' + erase
+	].join('\n');
+}
+
+async function requestStatus(refreshAlbum = false) {
 	clearTimeout(pollTimer);
-	if (uploading || statusRequest !== null) {
+	if (uploading || albumShowPending || statusRequest !== null) {
 		return;
 	}
 	const controller = new AbortController();
@@ -626,16 +860,50 @@ async function requestStatus() {
 	let errorCode = 'NETWORK_ERROR';
 	updateControls();
 	try {
-		const response = await fetch('/api/status', {cache: 'no-store', signal: controller.signal});
+		const path = batteryStatusLoaded ? '/api/status' : '/api/status?battery=1';
+		const response = await fetch(path, {cache: 'no-store', signal: controller.signal});
 		if (!response.ok) {
 			errorCode = `HTTP_${response.status}`;
 			throw new Error('状态请求失败');
 		}
 		errorCode = 'INVALID_STATUS';
 		const status = await response.json();
+		if (!batteryStatusLoaded) {
+			batteryStatusLoaded = true;
+			if (status.album === true) {
+				const percent = status.battery_percent;
+				batteryStatus.textContent = Number.isInteger(percent) ? `电量 ${percent}%` : '电量 —';
+				batteryStatus.hidden = false;
+			}
+		}
+		const wasConnected = connected;
+		const wasBusy = deviceBusy;
 		setConnected(true);
 		clearError();
 		deviceBusy = status.state === 'receiving' || status.state === 'queued' || status.state === 'refreshing';
+		album.hidden = status.album !== true;
+		confirmButton.textContent = album.hidden ? '更新墨水屏' : '存入相册并更新显示';
+		if (!album.hidden) {
+			let message = '';
+			let error = false;
+			const savedAndFinished = !deviceBusy && pendingUploadTiming?.saveSlot > 0;
+			const showFinished = albumShowing !== 0 && !deviceBusy;
+			if (showFinished) {
+				if (status.state === 'done') {
+					message = `图片 ${albumShowing} 已显示。`;
+				} else {
+					message = savedAndFinished
+						? `图片 ${albumShowing} 已存入相册，刷屏失败，可在相册中重试。`
+						: '刷屏失败，请查看设备状态。';
+					error = true;
+				}
+				setAlbumStatus(message, error);
+				albumShowing = 0;
+			}
+			if (!wasConnected || refreshAlbum || savedAndFinished || showFinished || (wasBusy && !deviceBusy)) {
+				loadAlbum({nextSlot: savedAndFinished, message, error});
+			}
+		}
 		if (deviceBusy === true) {
 			progress.hidden = false;
 			if (status.state === 'refreshing') {
@@ -652,6 +920,20 @@ async function requestStatus() {
 			pollTimer = setTimeout(requestStatus, 1000);
 		} else {
 			progress.hidden = true;
+			if (pendingUploadTiming !== null) {
+				const {stats, started} = pendingUploadTiming;
+				pendingUploadTiming = null;
+				if (status.state === 'done') {
+					const total = ((performance.now() - started) / 1000).toFixed(1) + ' s';
+					const refresh = Number.isFinite(status.refresh_ms) && status.refresh_ms > 0
+						? (status.refresh_ms / 1000).toFixed(1) + ' s'
+						: '—';
+					showUploadTiming(stats, total, refresh);
+				} else {
+					const refresh = status.state === 'error' ? '失败' : '未确认';
+					showUploadTiming(stats, '—', refresh);
+				}
+			}
 			if (status.state === 'done') {
 				setTransferState('已完成', 'success', '图片已保存，屏幕刷新完成，可以继续上传。');
 			} else if (status.state === 'error') {
@@ -679,6 +961,10 @@ async function requestStatus() {
 		}
 	} catch (error) {
 		setConnected(false);
+		if (albumShowing !== 0) {
+			albumShowing = 0;
+			setAlbumStatus('连接中断，暂时无法确认刷屏结果。', true);
+		}
 		if (error.name === 'AbortError') {
 			showTransferError('状态查询超时', '8 秒内未收到设备状态，暂时无法确认刷图结果。请保持供电，确认热点连接后点击“重试连接”。', 'STATUS_TIMEOUT');
 		} else {
@@ -693,11 +979,17 @@ async function requestStatus() {
 
 // 测速与正常上传使用同一份无损编码数据，仅切换接收端的处理路径。
 function sendImage(testOnly) {
+	const saveSlot = testOnly || album.hidden ? 0 : Number(albumSlot.value);
+	const storedPhoto = albumDirectory?.slots[saveSlot - 1];
+	if (storedPhoto && !window.confirm(`替换图片 ${saveSlot}「${storedPhoto.name}」并更新显示？`)) {
+		return;
+	}
+	const started = performance.now();
 	setCompositionMode(false);
 	const encoded = encodeFrame(packFrame(imageCodes));
 	const payload = encoded.payload;
-	const started = performance.now();
-	timing.textContent = `预览处理 ${Math.round(previewMilliseconds)}ms，本次传输 ${(payload.length / 1024).toFixed(1)} KiB。`;
+	pendingUploadTiming = null;
+	timing.textContent = '';
 	clearTimeout(pollTimer);
 	uploading = true;
 	clearError();
@@ -712,6 +1004,12 @@ function sendImage(testOnly) {
 	const request = new XMLHttpRequest();
 	if (testOnly === true) {
 		request.open('POST', '/api/transfer-test');
+	} else if (saveSlot > 0) {
+		request.open('POST', `/api/image?slot=${saveSlot}`);
+		request.setRequestHeader('X-Image-Name', encodeAlbumName(fileName.textContent));
+		request.setRequestHeader('X-Image-Orientation', orientationInput.value);
+		request.setRequestHeader('X-Album-Revision', String(storedPhoto?.revision ?? 0));
+		request.setRequestHeader('X-Album-Display', '1');
 	} else {
 		request.open('POST', '/api/image');
 	}
@@ -741,33 +1039,37 @@ function sendImage(testOnly) {
 	};
 	request.onload = () => {
 		uploading = false;
-		if ((testOnly === false && request.status === 202) || (testOnly === true && request.status === 200)) {
-			const seconds = (performance.now() - started) / 1000;
+		const expectedStatus = testOnly ? 200 : 202;
+		if (request.status === expectedStatus) {
 			if (testOnly === true) {
-				timing.textContent = `传输测速 ${(payload.length / 1024).toFixed(1)} KiB，共 ${seconds.toFixed(2)} 秒。`;
-			} else {
-				timing.textContent = `传输 ${(payload.length / 1024).toFixed(1)} / ${(FRAME_BYTES / 1024).toFixed(1)} KiB，上传与保存共 ${seconds.toFixed(2)} 秒。`;
-			}
-			if (request.response && Number.isFinite(request.response.erase_ms) && Number.isFinite(request.response.write_ms)) {
-				timing.textContent += ` 设备接收 ${request.response.receive_ms}ms，擦除 ${request.response.erase_ms}ms，写入 ${request.response.write_ms}ms。`;
-				if (request.response.receive_ms > 0) {
-					const speed = payload.length * 1000 / request.response.receive_ms / 1024;
-					timing.textContent += ` 接收速度 ${speed.toFixed(1)} KiB/s。`;
+				const seconds = (performance.now() - started) / 1000;
+				timing.textContent = '传输测速 ' + (payload.length / 1024).toFixed(1) + ' KiB，共 ' + seconds.toFixed(2) + ' 秒。';
+				if (request.response && Number.isFinite(request.response.erase_ms) && Number.isFinite(request.response.write_ms)) {
+					timing.textContent += ` 设备接收 ${request.response.receive_ms}ms，擦除 ${request.response.erase_ms}ms，写入 ${request.response.write_ms}ms。`;
+					if (request.response.receive_ms > 0) {
+						const speed = payload.length * 1000 / request.response.receive_ms / 1024;
+						timing.textContent += ` 接收速度 ${speed.toFixed(1)} KiB/s。`;
+					}
+					if (Number.isFinite(request.response.max_wait_ms)) {
+						timing.textContent += ` 收包 ${request.response.recv_calls} 次，最长等待 ${request.response.max_wait_ms}ms，慢收包 ${request.response.slow_recvs} 次。`;
+					}
+					if (Number.isFinite(request.response.rssi)) {
+						timing.textContent += ` 信号 ${request.response.rssi}dBm。`;
+					}
+					if (Number.isFinite(request.response.tcp_timer_ms)) {
+						timing.textContent += ` TCP 周期 ${request.response.tcp_timer_ms}ms。`;
+					}
 				}
-				if (Number.isFinite(request.response.max_wait_ms)) {
-					timing.textContent += ` 收包 ${request.response.recv_calls} 次，最长等待 ${request.response.max_wait_ms}ms，慢收包 ${request.response.slow_recvs} 次。`;
-				}
-				if (Number.isFinite(request.response.rssi)) {
-					timing.textContent += ` 信号 ${request.response.rssi}dBm。`;
-				}
-				if (Number.isFinite(request.response.tcp_timer_ms)) {
-					timing.textContent += ` TCP 周期 ${request.response.tcp_timer_ms}ms。`;
-				}
-			}
-			if (testOnly === true) {
 				progress.hidden = true;
 				setTransferState('测速完成', 'success', '仅接收数据，图片分区和屏幕未更新。');
 			} else {
+				const stats = request.response || {};
+				pendingUploadTiming = {stats, started, saveSlot};
+				if (saveSlot > 0) {
+					albumShowing = saveSlot;
+					setAlbumStatus(`图片 ${saveSlot} 已存入相册，正在更新显示…`);
+				}
+				showUploadTiming(stats, '计时中…', '进行中…');
 				deviceBusy = true;
 				setTransferState('等待刷图', 'busy', '图片已保存，正在等待刷图任务开始。');
 				requestStatus();
@@ -777,10 +1079,16 @@ function sendImage(testOnly) {
 			if (request.response && request.response.message) {
 				text = request.response.message;
 			}
-			const titles = {400: '图片数据错误', 408: '图片传输超时', 409: '设备忙', 500: '图片保存失败', 503: '图片存储未就绪'};
-			showTransferError(titles[request.status] || '上传失败', text, `HTTP_${request.status}`);
-			if (request.status === 409) {
-				requestStatus();
+			if (request.response?.code === 'SLOT_CHANGED') {
+				const message = `图片 ${saveSlot} 已被更新，请查看相册后重新确认是否替换。`;
+				showTransferError('相册内容已更新', message, 'SLOT_CHANGED');
+				loadAlbum({message, error: true});
+			} else {
+				const titles = {400: '图片数据错误', 408: '图片传输超时', 409: '设备忙', 500: '图片保存失败', 503: '图片存储未就绪'};
+				showTransferError(titles[request.status] || '上传失败', text, `HTTP_${request.status}`);
+				if (request.status === 409) {
+					requestStatus();
+				}
 			}
 		}
 		updateControls();
@@ -812,7 +1120,14 @@ transferTestButton.addEventListener('click', () => sendImage(true));
 
 retryButton.addEventListener('click', () => {
 	if (uploading === false) {
-		requestStatus();
+		requestStatus(true);
+	}
+});
+
+window.addEventListener('online', () => requestStatus(true));
+document.addEventListener('visibilitychange', () => {
+	if (document.visibilityState === 'visible') {
+		requestStatus(true);
 	}
 });
 

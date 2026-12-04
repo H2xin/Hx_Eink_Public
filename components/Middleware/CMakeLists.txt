@@ -1,13 +1,16 @@
 SET(src_dirs
-		EINK_TASK)
+		EINK_TASK
+		Sensor)
 
 SET(include_dirs
 		SYS
-		EINK_TASK)
+		EINK_TASK
+		Sensor)
 
 SET(requires
 		BSP
-		freertos)
+		freertos
+		log)
 
 IDF_COMPONENT_REGISTER(SRC_DIRS ${src_dirs}
 					 INCLUDE_DIRS ${include_dirs}

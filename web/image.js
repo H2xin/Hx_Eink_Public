@@ -168,6 +168,33 @@ export function packFrame(codes) {
 	return payload;
 }
 
+// 按打包的逆序恢复六色像素，竖放照片按保存时的方向旋转回来。
+export function unpackFrame(payload, portrait) {
+	if (payload.length !== FRAME_BYTES) {
+		throw new Error('照片帧长度不正确。');
+	}
+	const inkByCode = new Map(INK_CODES.map((code, index) => [code, PALETTE[index]]));
+	const pixels = new Uint8ClampedArray(PANEL_WIDTH * PANEL_HEIGHT * 4);
+	for (let pixel = 0; pixel < PANEL_WIDTH * PANEL_HEIGHT; pixel++) {
+		const reversed = PANEL_WIDTH * PANEL_HEIGHT - 1 - pixel;
+		const packed = payload[reversed >> 1];
+		const code = (reversed & 1) ? packed & 0x0f : packed >> 4;
+		const ink = inkByCode.get(code);
+		if (ink === undefined) {
+			throw new Error('照片包含无效的墨色。');
+		}
+		let offset = pixel * 4;
+		if (portrait) {
+			const x = pixel % PANEL_WIDTH;
+			const y = Math.floor(pixel / PANEL_WIDTH);
+			offset = (x * PANEL_HEIGHT + PANEL_HEIGHT - 1 - y) * 4;
+		}
+		pixels.set(ink, offset);
+		pixels[offset + 3] = 255;
+	}
+	return pixels;
+}
+
 // 对原生帧无损压缩；连续 3～130 字节用两个字节表示，杂乱图片自动保留 RAW。
 export function encodeFrame(raw) {
 	const output = new Uint8Array(raw.length + Math.ceil(raw.length / 128));

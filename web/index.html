@@ -53,6 +53,8 @@
 			background: linear-gradient(152deg, #ffffffdd 0 54%, #aeaeff 55% 75%, #8882e0 76%);
 			box-shadow: 2px 2px #d8d4ff;
 		}
+		.topbar-status { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+		.battery-status { padding: 5px 8px; border: 1px solid var(--border); border-radius: 30px; background: var(--quiet); color: var(--muted); font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
 		.device-state {
 			display: inline-flex;
 			align-items: center;
@@ -82,6 +84,30 @@
 		.ink-swatches span:nth-child(6) { background: #318258; }
 		.previews { display: grid; grid-template-columns: minmax(0, 1fr) minmax(290px, 330px); align-items: start; gap: 16px; }
 		.card { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+		.album-card { margin-top: 20px; padding: clamp(16px, 3vw, 24px); }
+		.album-heading, .album-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+		.album-heading { justify-content: space-between; }
+		.album-meta p { margin: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+		.album-meta p:empty { display: none; }
+		.album-count { padding: 3px 9px; border: 1px solid var(--border); border-radius: 999px; background: var(--quiet); }
+		.album-body { display: grid; grid-template-columns: minmax(190px, 1fr) minmax(0, 2fr); gap: clamp(12px, 2.5vw, 28px); align-items: start; margin-top: 16px; }
+		.album-controls { display: grid; gap: 10px; min-width: 0; }
+		.album-controls .control { display: grid; gap: 6px; min-width: 0; }
+		.album-controls select { min-height: 46px; text-overflow: ellipsis; }
+		.album-controls button { min-height: 46px; white-space: nowrap; }
+		.album-preview { position: relative; display: grid; place-items: center; min-width: 0; min-height: clamp(144px, 23vw, 230px); margin: 0; padding: 8px 50px; border: 1px solid var(--border); border-radius: 14px; background: var(--quiet); }
+		.album-preview canvas { display: block; max-width: 100%; max-height: 390px; width: auto; height: auto; border-radius: 8px; }
+		.album-preview canvas[data-portrait="true"] { max-height: min(52dvh, 390px); }
+		.album-preview .album-status { margin: 0; padding: 12px; text-align: center; }
+		.album-arrow { position: absolute; top: 50%; display: grid; width: 44px; height: 44px; place-items: center; padding: 0; border: 0; border-radius: 50%; transform: translateY(-50%); background: var(--surface); color: var(--text); font-size: 19px; line-height: 1; }
+		.album-arrow:hover:not(:disabled), .album-arrow:active:not(:disabled) { background: var(--accent); color: white; }
+		.album-arrow:disabled { background: transparent; color: var(--muted); opacity: .42; }
+		#album-previous { left: 3px; }
+		#album-next { right: 3px; }
+		.album-status { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+		.album-status:empty { display: none; }
+		.album-status.error { color: var(--danger); }
+		.album-destination { margin-bottom: 10px; }
 		.stage { overflow: clip; }
 		.stage-header, .panel-header {
 			display: flex;
@@ -131,7 +157,7 @@
 		.stage-footer { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 4px 12px; padding: 10px clamp(14px,2vw,24px); border-top: 1px solid var(--quiet); }
 		#image-message { grid-column: 1 / -1; }
 		#replace-image, .pick-pill { display: inline-flex; min-height: 48px; align-items: center; justify-content: center; gap: 8px; padding-inline: 22px; border-radius: 100px; color: white; background: linear-gradient(115deg,#1559db,#5540cd); box-shadow: 0 4px 12px #3944cd30, inset 0 1px 1px #ffffff4a; }
-		#replace-image:hover:not(:disabled), .empty-stage:hover .pick-pill { background: var(--accent-hover); }
+		#replace-image:hover:not(:disabled), .empty-stage:hover:not(:disabled) .pick-pill { background: var(--accent-hover); }
 		#replace-image svg, .pick-pill svg { width: 19px; height: 19px; }
 		.stage-footer p, .hint { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 		#filename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -171,6 +197,7 @@
 		.transfer-state[data-kind="success"] { color: #2c6641; }
 		.transfer-state[data-kind="error"] { color: var(--danger); }
 		#transfer-detail { margin: 0; color: var(--muted); }
+		#timing { white-space: pre-line; font-variant-numeric: tabular-nums; }
 		#transfer-detail:empty, #timing:empty { display: none; }
 		.actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; }
 		#confirm { grid-column: 1 / -1; min-height: 46px; }
@@ -239,6 +266,8 @@
 		@media (max-width: 700px) {
 			.page-heading { align-items: center; }
 			.display-spec { display: grid; justify-items: end; gap: 5px; }
+			.album-body { grid-template-columns: minmax(0, 1fr); }
+			.album-controls { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
 			.empty-stage { align-items: center; text-align: center; padding: 170px 12px 26px; gap: 10px; }
 			.glass-stack { top: 30px; right: auto; left: 50%; width: 152px; transform: translateX(-55%) rotate(-9deg); }
 			#replace-image { padding-inline: 16px; }
@@ -250,7 +279,10 @@
 	<header class="topbar">
 		<div class="topbar-inner">
 			<span class="brand"><span class="brand-mark" aria-hidden="true"></span>Hx_Eink</span>
-			<span id="device-state" class="device-state" role="status">正在连接设备…</span>
+			<div class="topbar-status">
+				<span id="battery-status" class="battery-status" hidden></span>
+				<span id="device-state" class="device-state" role="status">正在连接设备…</span>
+			</div>
 		</div>
 	</header>
 	<main>
@@ -368,6 +400,9 @@
 						<p id="error-detail"></p>
 						<code id="error-code"></code>
 					</div>
+					<label id="album-destination" class="control album-destination" hidden>相册编号
+						<select id="album-slot" disabled></select>
+					</label>
 					<div class="actions">
 						<button id="confirm" type="button" class="primary" disabled>更新墨水屏</button>
 						<button id="retry" type="button" class="text-button">重试连接</button>
@@ -377,6 +412,31 @@
 				</section>
 			</aside>
 		</div>
+		<section id="album" class="card album-card" aria-labelledby="album-title" hidden>
+			<div class="album-heading">
+				<h2 id="album-title">相框相册</h2>
+				<div class="album-meta">
+					<p id="album-current"></p>
+					<p id="album-count" class="album-count" aria-label="已存图片数量"></p>
+				</div>
+			</div>
+			<p id="album-status" class="album-status" role="status"></p>
+			<button id="album-retry" type="button" class="text-button" hidden>重新读取相册</button>
+			<div id="album-body" class="album-body" hidden>
+				<div class="album-controls">
+					<label class="control">相册照片
+						<select id="album-photo" disabled></select>
+					</label>
+					<button id="album-show" type="button" class="primary" disabled>更新显示</button>
+				</div>
+				<figure class="album-preview" aria-label="相册预览">
+					<button id="album-previous" class="album-arrow" type="button" aria-label="上一张照片" aria-controls="album-canvas" disabled>《</button>
+					<p id="album-preview-status" class="album-status" role="status">选择照片后预览</p>
+					<canvas id="album-canvas" role="img" aria-label="相册照片的六色预览" hidden></canvas>
+					<button id="album-next" class="album-arrow" type="button" aria-label="下一张照片" aria-controls="album-canvas" disabled>》</button>
+				</figure>
+			</div>
+		</section>
 	</main>
 	<script type="module" src="/app.js"></script>
 </body>
