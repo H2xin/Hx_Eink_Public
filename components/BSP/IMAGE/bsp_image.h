@@ -3,6 +3,7 @@
 
 #include "eink.h"
 #include "esp_partition.h"
+#include "esp_random.h"
 #include "nvs.h"
 
 #define IMAGE_DATA_OFFSET 0x1000
@@ -51,6 +52,9 @@ extern TaskHandle_t image_task_handle;
 
 void IMAGE_Init(bool use_album);
 bool IMAGE_Album_Enabled(void);
+bool IMAGE_Is_Busy(void);
+bool IMAGE_Album_Has_Next(void);
+void IMAGE_Show_Next(bool random);
 void IMAGE_Show_Startup(void);
 void IMAGE_Get_Status(image_status_t *status);
 void IMAGE_Show(void);

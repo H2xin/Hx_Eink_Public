@@ -21,6 +21,7 @@
 
 /* 主程序使用的 Middleware 接口。 */
 #include "eink_task.h" // 墨水屏显示任务
+#include "power.h"     // 热点管理和定时唤醒任务
 #include "sensor.h"    // 电池电压采集任务
 
 #endif

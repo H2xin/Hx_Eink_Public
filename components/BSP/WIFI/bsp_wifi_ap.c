@@ -1,6 +1,9 @@
 #include "bsp_wifi_ap.h"
 
 static const char *TAG = "WIFI_AP";
+static atomic_bool client_connected;
+static atomic_bool client_seen; // 本次开放热点时是否已有设备接入
+static TickType_t ap_started_at; // 开始等待首次连接时的系统 tick
 
 /**
  * @brief 在默认事件任务中启动 HTTP 服务，并记录热点连接状态。
@@ -14,11 +17,14 @@ static void WIFI_Event_callback(void *arg, esp_event_base_t event_base, int32_t 
 	}
 	else if (event_id == WIFI_EVENT_AP_STACONNECTED) // 手机或电脑接入热点
 	{
+		client_connected = true;
+		client_seen = true;
 		wifi_event_ap_staconnected_t *event = event_data;
 		ESP_LOGI(TAG, "设备接入：" MACSTR "，AID=%d", MAC2STR(event->mac), event->aid);
 	}
 	else if (event_id == WIFI_EVENT_AP_STADISCONNECTED) // 手机或电脑断开热点
 	{
+		client_connected = false;
 		wifi_event_ap_stadisconnected_t *event = event_data;
 		ESP_LOGI(TAG, "设备断开：" MACSTR "，AID=%d，原因=%d",
 				 MAC2STR(event->mac), event->aid, event->reason);
@@ -55,8 +61,41 @@ void WIFI_AP_Init(void)
 	};
 	esp_wifi_set_mode(WIFI_MODE_AP);
 	esp_wifi_set_config(WIFI_IF_AP, &ap_config);
+	ap_started_at = xTaskGetTickCount();
 	esp_wifi_start();
 
 	ESP_LOGI(TAG, "热点配置：SSID=%s，信道=%d，最多连接%d台设备",
 			 WIFI_AP_SSID, WIFI_AP_CHANNEL, WIFI_AP_MAX_CONNECTIONS);
+}
+
+/**
+ * @brief 首次等待连接最多 90 秒，连接过的设备断开后即可关闭热点。
+ */
+bool WIFI_AP_Should_Sleep(void)
+{
+	wifi_sta_list_t stations;
+	esp_err_t ret = esp_wifi_ap_get_sta_list(&stations);
+	if (ret == ESP_OK) // 使用驱动的连接列表，避免等待事件派发
+	{
+		if (stations.num > 0)
+		{
+			client_seen = true;
+			return false;
+		}
+	}
+	else if (client_connected == true) // 暂时读不到列表时沿用已知连接状态
+	{
+		return false;
+	}
+
+	return client_seen == true || xTaskGetTickCount() - ap_started_at >= pdMS_TO_TICKS(WIFI_AP_CONNECT_WINDOW_MS);
+}
+
+/**
+ * @brief 停止热点与其网页服务，供电池休眠流程调用。
+ */
+void WIFI_AP_Stop(void)
+{
+	esp_wifi_stop();
+	HTTP_Server_Stop();
 }

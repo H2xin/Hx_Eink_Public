@@ -15,3 +15,54 @@ void nvs_init(void)
 	}
 	ESP_ERROR_CHECK(ret);
 }
+
+/**
+ * @brief 读取轮播设置，首次使用时默认关闭并预设一小时。
+ */
+void NVS_Get_Album_Schedule(album_schedule_t *schedule)
+{
+	nvs_handle_t handle;
+	album_schedule_t saved;
+	size_t length = sizeof(saved);
+
+	*schedule = (album_schedule_t){.minutes = 60};
+	esp_err_t ret = nvs_open("eink_schedule", NVS_READONLY, &handle);
+	if (ret == ESP_OK)
+	{
+		ret = nvs_get_blob(handle, "settings", &saved, &length);
+		nvs_close(handle);
+	}
+	if (ret == ESP_OK && length == sizeof(saved) && saved.minutes > 0 &&
+		saved.minutes <= ALBUM_SCHEDULE_MAX_MINUTES && saved.enabled <= 1 && saved.random <= 1)
+	{
+		*schedule = saved;
+	}
+	else if (ret != ESP_ERR_NVS_NOT_FOUND)
+	{
+		ESP_LOGW("NVS", "未恢复轮播设置，已使用默认值：%s", esp_err_to_name(ret));
+	}
+}
+
+/**
+ * @brief 一次提交间隔、顺序和开关状态。
+ */
+bool NVS_Set_Album_Schedule(const album_schedule_t *schedule)
+{
+	nvs_handle_t handle;
+	esp_err_t ret = nvs_open("eink_schedule", NVS_READWRITE, &handle);
+
+	if (ret == ESP_OK)
+	{
+		ret = nvs_set_blob(handle, "settings", schedule, sizeof(*schedule));
+		if (ret == ESP_OK)
+		{
+			ret = nvs_commit(handle);
+		}
+		nvs_close(handle);
+	}
+	if (ret != ESP_OK)
+	{
+		ESP_LOGE("NVS", "轮播设置保存失败：%s", esp_err_to_name(ret));
+	}
+	return ret == ESP_OK;
+}

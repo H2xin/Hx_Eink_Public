@@ -20,7 +20,6 @@ static const char *image_error_stage = "";
 static uint8_t image_slot; // 本次上传或已预约刷屏的逻辑槽
 static size_t image_block_offset; // 当前上传或刷屏的物理块起始偏移，单位字节
 
-static bool IMAGE_Is_Busy(void);
 static esp_err_t IMAGE_Load_Album(void);
 static esp_err_t IMAGE_Save_Album_Slot(void);
 static esp_err_t IMAGE_Write_Album_Directory(const image_album_directory_t *directory);
@@ -503,9 +502,67 @@ void IMAGE_Show(void)
 }
 
 /**
+ * @brief 判断相册中是否有不同于当前画面的照片。
+ * @note 热点已关闭后调用，相册目录不会被网页同时更改。
+ */
+bool IMAGE_Album_Has_Next(void)
+{
+	if (image_partition == NULL)
+	{
+		return false;
+	}
+	for (uint8_t i = 0; i < IMAGE_ALBUM_SLOTS; i++)
+	{
+		if (album_directory.slots[i] != 0 && i + 1U != album_directory.shown)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * @brief 跳过空槽和当前画面，按顺序或随机预约下一张照片。
+ * @note 仅由定时唤醒流程调用，此时热点尚未开启。
+ */
+void IMAGE_Show_Next(bool random)
+{
+	uint8_t candidates[IMAGE_ALBUM_SLOTS];
+	uint8_t count = 0;
+
+	if (image_partition == NULL)
+	{
+		return;
+	}
+	for (uint8_t i = 0; i < IMAGE_ALBUM_SLOTS; i++)
+	{
+		uint8_t slot = (album_directory.shown + i) % IMAGE_ALBUM_SLOTS;
+		if (album_directory.slots[slot] != 0 && slot + 1U != album_directory.shown)
+		{
+			candidates[count++] = slot;
+		}
+	}
+	if (count == 0)
+	{
+		return;
+	}
+
+	uint8_t index = 0;
+	if (random == true)
+	{
+		index = esp_random() % count;
+	}
+	esp_err_t ret = IMAGE_Request_Show(candidates[index], 0);
+	if (ret != ESP_OK)
+	{
+		ESP_LOGW(TAG, "无法预约轮播图片：%s", esp_err_to_name(ret));
+	}
+}
+
+/**
  * @brief 判断收图任务或显示任务是否正在占用图片。
  */
-static bool IMAGE_Is_Busy(void)
+bool IMAGE_Is_Busy(void)
 {
 	return image_state == IMAGE_STATE_RECEIVING || image_state == IMAGE_STATE_QUEUED ||
 		   image_state == IMAGE_STATE_REFRESHING;

@@ -54,6 +54,17 @@ const albumDestination = document.querySelector('#album-destination');
 const albumSlot = document.querySelector('#album-slot');
 const albumCanvas = document.querySelector('#album-canvas');
 const albumPreviewStatus = document.querySelector('#album-preview-status');
+const scheduleCard = document.querySelector('#schedule');
+const scheduleForm = document.querySelector('#schedule-form');
+const scheduleEnabled = document.querySelector('#schedule-enabled');
+const scheduleFields = document.querySelector('#schedule-fields');
+const scheduleHours = document.querySelector('#schedule-hours');
+const scheduleMinutes = document.querySelector('#schedule-minutes');
+const scheduleOrder = document.querySelector('#schedule-order');
+const scheduleStatus = document.querySelector('#schedule-status');
+const scheduleHint = document.querySelector('#schedule-hint');
+const scheduleRetry = document.querySelector('#schedule-retry');
+const scheduleSave = document.querySelector('#schedule-save');
 
 let sourceImage = null;
 let imageCodes = null;
@@ -71,6 +82,8 @@ let albumLoading = false;
 let albumShowPending = false;
 let albumShowing = 0;
 let albumPreviewRequest = null;
+let scheduleSettings = null;
+let scheduleBusy = false;
 let offsetX = 0;
 let offsetY = 0;
 const pointers = new Map();
@@ -107,6 +120,7 @@ function updateControls() {
 	albumPreviousButton.disabled = albumNextButton.disabled = albumPhoto.disabled || albumPhoto.options.length < 3;
 	albumShowButton.disabled = albumPhoto.value === '' || deviceUnavailable || uploading || albumLoading;
 	albumReloadButton.disabled = albumLoading || uploading;
+	updateScheduleControls();
 	// 后台轮询保持按钮外观稳定，重复查询由 requestStatus 的入口拦截。
 	retryButton.disabled = uploading;
 }
@@ -157,6 +171,75 @@ async function fetchAlbum(path, {method = 'GET', raw = false, revision, controll
 		clearTimeout(timeout);
 	}
 }
+
+function updateScheduleControls() {
+	const unavailable = !connected || scheduleBusy || uploading || scheduleSettings === null;
+	scheduleEnabled.disabled = unavailable;
+	scheduleFields.hidden = !scheduleEnabled.checked;
+	scheduleFields.disabled = unavailable || scheduleFields.hidden;
+	scheduleHint.hidden = scheduleFields.hidden;
+	scheduleRetry.disabled = !connected || scheduleBusy || uploading;
+	scheduleSave.disabled = unavailable;
+}
+
+function setScheduleStatus(text, error = false) {
+	scheduleStatus.textContent = text;
+	scheduleStatus.classList.toggle('error', error);
+}
+
+async function loadSchedule() {
+	if (scheduleBusy || scheduleCard.hidden) return;
+	scheduleBusy = true;
+	scheduleRetry.hidden = true;
+	setScheduleStatus('正在读取定时设置…');
+	updateScheduleControls();
+	try {
+		scheduleSettings = await fetchAlbum('/api/album/schedule');
+		scheduleEnabled.checked = scheduleSettings.enabled;
+		scheduleHours.value = Math.floor(scheduleSettings.minutes / 60);
+		scheduleMinutes.value = scheduleSettings.minutes % 60;
+		scheduleOrder.value = scheduleSettings.random ? 'random' : 'sequence';
+		setScheduleStatus('');
+	} catch {
+		setScheduleStatus('暂时无法读取定时设置。', true);
+		scheduleRetry.hidden = false;
+	} finally {
+		scheduleBusy = false;
+		updateScheduleControls();
+	}
+}
+
+scheduleEnabled.addEventListener('change', () => {
+	setScheduleStatus('');
+	updateScheduleControls();
+});
+scheduleRetry.addEventListener('click', loadSchedule);
+scheduleForm.addEventListener('submit', async event => {
+	event.preventDefault();
+	if (scheduleSave.disabled) return;
+	const enabled = scheduleEnabled.checked;
+	const minutes = enabled ? scheduleHours.valueAsNumber * 60 + scheduleMinutes.valueAsNumber : scheduleSettings.minutes;
+	const random = enabled ? scheduleOrder.value === 'random' : scheduleSettings.random;
+	if (enabled && minutes < 1) {
+		setScheduleStatus('换图间隔至少为 1 分钟。', true);
+		scheduleMinutes.focus();
+		return;
+	}
+	const query = new URLSearchParams({enabled: Number(enabled), minutes, random: Number(random)});
+	scheduleBusy = true;
+	setScheduleStatus('正在保存…');
+	updateScheduleControls();
+	try {
+		await fetchAlbum(`/api/album/schedule?${query}`, {method: 'POST'});
+		scheduleSettings = {enabled, minutes, random};
+		setScheduleStatus(enabled ? '定时换图已开启。' : '定时换图已关闭。');
+	} catch (error) {
+		setScheduleStatus(error.message, true);
+	} finally {
+		scheduleBusy = false;
+		updateScheduleControls();
+	}
+});
 
 function renderAlbum(destination) {
 	const slots = albumDirectory?.slots || [];
@@ -882,6 +965,10 @@ async function requestStatus(refreshAlbum = false) {
 		clearError();
 		deviceBusy = status.state === 'receiving' || status.state === 'queued' || status.state === 'refreshing';
 		album.hidden = status.album !== true;
+		scheduleCard.hidden = album.hidden;
+		if (!scheduleCard.hidden && scheduleSettings === null && (!wasConnected || refreshAlbum)) {
+			loadSchedule();
+		}
 		confirmButton.textContent = album.hidden ? '更新墨水屏' : '存入相册并更新显示';
 		if (!album.hidden) {
 			let message = '';

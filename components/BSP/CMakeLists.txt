@@ -24,6 +24,7 @@ SET(requires
 		esp_event
 		esp_netif
 		esp_http_server
+		esp_hw_support
 		esp_partition
 		esp_common
 		esp_adc

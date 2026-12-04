@@ -10,7 +10,6 @@ void app_main(void)
 	EINK_Init();
 #if Eink_Version == Power_BAT
 	IMAGE_Init(true);
-	ADC_Init();
 #else
 	IMAGE_Init(false);
 #endif
@@ -19,7 +18,13 @@ void app_main(void)
 	xTaskCreate(LED_Task, "LED_Task", 2048, NULL, 6, NULL);					// 高于 HTTP 收图和 SPI 写屏，及时更新亮度
 	xTaskCreate(EINK_Task, "EINK_Task", 4096, NULL, 2, &image_task_handle); // 等待完整图片后刷新
 #if Eink_Version == Power_BAT
-	xTaskCreate(Sensor_Task, "Sensor_Task", 2048, NULL, 1, NULL); // 电池采集任务，栈 2048 字节，优先级低于刷屏
-#endif
+	if (POWER_Is_Management_Boot() == true) // 只有热点管理期间需要网页电量
+	{
+		ADC_Init();
+		xTaskCreate(Sensor_Task, "Sensor_Task", 2048, NULL, 1, NULL);
+	}
+	xTaskCreate(POWER_Task, "POWER_Task", 4096, NULL, 1, NULL); // 电池热点管理与休眠
+#else
 	WIFI_AP_Init();
+#endif
 }

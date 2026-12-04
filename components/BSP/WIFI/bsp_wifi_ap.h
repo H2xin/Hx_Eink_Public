@@ -2,6 +2,9 @@
 #define BSP_WIFI_AP_H
 
 #include <string.h>
+#include <stdatomic.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -13,7 +16,10 @@
 #define WIFI_AP_SSID "Hx_Eink"
 #define WIFI_AP_CHANNEL 1
 #define WIFI_AP_MAX_CONNECTIONS 1
+#define WIFI_AP_CONNECT_WINDOW_MS 90000
 
 void WIFI_AP_Init(void);
+void WIFI_AP_Stop(void);
+bool WIFI_AP_Should_Sleep(void);
 
 #endif /* BSP_WIFI_AP_H */

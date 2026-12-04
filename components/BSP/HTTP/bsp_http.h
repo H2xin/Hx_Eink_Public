@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "bsp_image.h"
+#include "bsp_nvs.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_wifi.h"
@@ -33,6 +34,7 @@ typedef struct
 } http_upload_times_t;
 
 void HTTP_Server_Init(void);
+void HTTP_Server_Stop(void);
 void HTTP_Set_Battery_Percent(uint8_t percent);
 
 #endif /* BSP_HTTP_H */

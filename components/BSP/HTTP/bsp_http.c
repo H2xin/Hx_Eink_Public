@@ -3,6 +3,7 @@
 static const char *TAG = "HTTP_SERVER";
 static const char album_changed[] = "{\"code\":\"SLOT_CHANGED\",\"message\":\"相册中的这张图片已更新，请重新确认\"}";
 static atomic_int battery_percent = -1; // 电池采样任务发布的最近一次有效电量
+static httpd_handle_t server;
 
 /* CMake 将网页作为带结尾零字符的文本嵌入只读 Flash。 */
 extern const char index_html_start[] asm("_binary_index_html_start");
@@ -356,13 +357,73 @@ static esp_err_t HTTP_Transfer_Test_callback(httpd_req_t *request)
 }
 
 /**
+ * @brief 读取定时换图开关、间隔和顺序。
+ */
+static esp_err_t HTTP_Schedule_Get_callback(httpd_req_t *request)
+{
+	album_schedule_t schedule;
+	char response[80];
+	const char *enabled = "false";
+	const char *random = "false";
+
+	NVS_Get_Album_Schedule(&schedule);
+	if (schedule.enabled == 1)
+	{
+		enabled = "true";
+	}
+	if (schedule.random == 1)
+	{
+		random = "true";
+	}
+	snprintf(response, sizeof(response), "{\"enabled\":%s,\"minutes\":%" PRIu32 ",\"random\":%s}",
+		enabled, schedule.minutes, random);
+	return HTTP_Send_JSON(request, "200 OK", response);
+}
+
+/**
+ * @brief 校验并保存网页传入的定时换图设置。
+ */
+static esp_err_t HTTP_Schedule_Set_callback(httpd_req_t *request)
+{
+	char query[48];
+	char enabled[2];
+	char minutes[6];
+	char random[2];
+
+	if (request->content_len != 0 || httpd_req_get_url_query_str(request, query, sizeof(query)) != ESP_OK ||
+		httpd_query_key_value(query, "enabled", enabled, sizeof(enabled)) != ESP_OK ||
+		httpd_query_key_value(query, "minutes", minutes, sizeof(minutes)) != ESP_OK ||
+		httpd_query_key_value(query, "random", random, sizeof(random)) != ESP_OK ||
+		(enabled[0] != '0' && enabled[0] != '1') || (random[0] != '0' && random[0] != '1') ||
+		minutes[strspn(minutes, "0123456789")] != '\0') // 开关、间隔和顺序只接受约定值
+	{
+		return HTTP_Upload_Reject(request, "400 Bad Request", "定时换图参数无效");
+	}
+
+	unsigned long minutes_value = strtoul(minutes, NULL, 10);
+	if (minutes_value == 0 || minutes_value > ALBUM_SCHEDULE_MAX_MINUTES)
+	{
+		return HTTP_Send_JSON(request, "400 Bad Request", "{\"message\":\"换图间隔至少为 1 分钟\"}");
+	}
+	const album_schedule_t schedule = {
+		.minutes = (uint32_t)minutes_value,
+		.enabled = enabled[0] == '1',
+		.random = random[0] == '1',
+	};
+	if (NVS_Set_Album_Schedule(&schedule) == false)
+	{
+		return HTTP_Send_JSON(request, "500 Internal Server Error", "{\"message\":\"定时设置保存失败\"}");
+	}
+	return HTTP_Send_JSON(request, "200 OK", "{\"message\":\"定时设置已保存\"}");
+}
+
+/**
  * @brief 在热点启动后创建 HTTP 服务，注册网页、脚本和图片接口。
  *
  * @note 由 WIFI_EVENT_AP_START 事件调用一次，使用标准 HTTP 端口 80。
  */
 void HTTP_Server_Init(void)
 {
-	httpd_handle_t server = NULL; // AP 网页服务句柄
 	httpd_config_t config = HTTPD_DEFAULT_CONFIG(); // 沿用 SDK 的任务栈和连接配置
 	esp_err_t ret; // HTTP 服务创建结果
 	httpd_uri_t routes[] = { // USB 和电池版共用的接口
@@ -377,6 +438,8 @@ void HTTP_Server_Init(void)
 		{.uri = "/api/album", .method = HTTP_GET, .handler = HTTP_Album_Index_callback},
 		{.uri = "/api/album/image", .method = HTTP_GET, .handler = HTTP_Album_Preview_callback},
 		{.uri = "/api/image/show", .method = HTTP_POST, .handler = HTTP_Album_Show_callback},
+		{.uri = "/api/album/schedule", .method = HTTP_GET, .handler = HTTP_Schedule_Get_callback},
+		{.uri = "/api/album/schedule", .method = HTTP_POST, .handler = HTTP_Schedule_Set_callback},
 	};
 
 	/**创建 HTTP 服务**/
@@ -408,6 +471,25 @@ void HTTP_Server_Init(void)
 	}
 
 	ESP_LOGI(TAG, "HTTP 服务已启动：http://192.168.4.1，单次接收等待 %u 秒", (unsigned)config.recv_wait_timeout);
+}
+
+/**
+ * @brief 等待 HTTP 服务停止后释放其句柄。
+ */
+void HTTP_Server_Stop(void)
+{
+	if (server != NULL)
+	{
+		esp_err_t ret = httpd_stop(server);
+		if (ret == ESP_OK)
+		{
+			server = NULL;
+		}
+		else
+		{
+			ESP_LOGW(TAG, "停止 HTTP 服务失败：%s", esp_err_to_name(ret));
+		}
+	}
 }
 
 /**
