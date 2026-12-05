@@ -1,10 +1,13 @@
-#include "mysys.h"
+﻿#include "mysys.h"
 
 /**
- * @brief 初始化硬件和 Wi-Fi 热点，并创建各应用任务。
+ * @brief 启动震动开关测试，或初始化硬件并创建各应用任务。
  */
 void app_main(void)
 {
+#if KEY_TEST_MODE
+	xTaskCreate(KEY_Test_Task, "KEY_Test_Task", 3072, NULL, 2, NULL); // 保持运行以观察下降沿日志
+#else
 	nvs_init();
 	LED_Init();
 	EINK_Init();
@@ -26,5 +29,6 @@ void app_main(void)
 	xTaskCreate(POWER_Task, "POWER_Task", 4096, NULL, 1, NULL); // 电池热点管理与休眠
 #else
 	WIFI_AP_Init();
+#endif
 #endif
 }

@@ -1,4 +1,5 @@
 SET(src_dirs
+		KEY
 		LED
 		EINK
 		NVS
@@ -8,6 +9,7 @@ SET(src_dirs
 		ADC)
 
 SET(include_dirs
+		KEY
 		LED
 		EINK
 		NVS
@@ -27,6 +29,7 @@ SET(requires
 		esp_hw_support
 		esp_partition
 		esp_common
+		esp_timer
 		esp_adc
 		freertos
 		nvs_flash
