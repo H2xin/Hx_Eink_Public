@@ -16,6 +16,7 @@ static uint8_t compressed_buffer[HTTP_COMPRESSED_BYTES];
 
 static esp_err_t HTTP_Send_JSON(httpd_req_t *request, const char *status, const char *body);
 static esp_err_t HTTP_Upload_Reject(httpd_req_t *request, const char *status, const char *message);
+static esp_err_t HTTP_Upload_Failure(httpd_req_t *request, const char *message, esp_err_t error);
 static bool HTTP_Get_Album_Slot(httpd_req_t *request, uint8_t *slot);
 static bool HTTP_Get_Album_Revision(httpd_req_t *request, uint32_t *revision);
 static bool HTTP_Get_Album_Photo_Info(httpd_req_t *request, image_photo_info_t *photo);
@@ -201,14 +202,14 @@ static esp_err_t HTTP_Upload_callback(httpd_req_t *request)
 	}
 	if (ret != ESP_OK) // 连接中断或写入 Flash 失败
 	{
-		return HTTP_Upload_Reject(request, "500 Internal Server Error", "图片接收或保存失败，请查看设备日志");
+		return HTTP_Upload_Failure(request, "图片接收或写入失败", ret);
 	}
 
 	/**提交整帧并返回保存结果**/
 	ret = IMAGE_Finish_Upload(refresh, &photo);
 	if (ret != ESP_OK) // 完整图片暂未提交到存储
 	{
-		return HTTP_Upload_Reject(request, "500 Internal Server Error", "写入图片保存标记失败");
+		return HTTP_Upload_Failure(request, "提交照片或相册目录失败", ret);
 	}
 	if (refresh == false) // 相册上传只保存到指定槽位
 	{
@@ -357,7 +358,7 @@ static esp_err_t HTTP_Transfer_Test_callback(httpd_req_t *request)
 }
 
 /**
- * @brief 读取定时换图开关、间隔和顺序。
+ * @brief 读取定时和双敲开关、间隔及换图顺序。
  */
 static esp_err_t HTTP_Schedule_Get_callback(httpd_req_t *request)
 {
@@ -375,13 +376,13 @@ static esp_err_t HTTP_Schedule_Get_callback(httpd_req_t *request)
 	{
 		random = "true";
 	}
-	snprintf(response, sizeof(response), "{\"enabled\":%s,\"minutes\":%" PRIu32 ",\"random\":%s}",
-		enabled, schedule.minutes, random);
+	snprintf(response, sizeof(response), "{\"enabled\":%s,\"minutes\":%" PRIu32 ",\"random\":%s,\"tapEnabled\":%s}",
+		enabled, schedule.minutes, random, schedule.tap_enabled == 1 ? "true" : "false");
 	return HTTP_Send_JSON(request, "200 OK", response);
 }
 
 /**
- * @brief 校验并保存网页传入的定时换图设置。
+ * @brief 校验并保存网页传入的相册换图设置。
  */
 static esp_err_t HTTP_Schedule_Set_callback(httpd_req_t *request)
 {
@@ -389,6 +390,10 @@ static esp_err_t HTTP_Schedule_Set_callback(httpd_req_t *request)
 	char enabled[2];
 	char minutes[6];
 	char random[2];
+	char tap_enabled[2]; // 双敲开关，缺省时沿用设备设置
+	esp_err_t tap_result; // 双敲开关解析结果
+	unsigned long minutes_value; // 定时间隔，单位分钟
+	album_schedule_t schedule; // 待保存的换图设置
 
 	if (request->content_len != 0 || httpd_req_get_url_query_str(request, query, sizeof(query)) != ESP_OK ||
 		httpd_query_key_value(query, "enabled", enabled, sizeof(enabled)) != ESP_OK ||
@@ -400,21 +405,33 @@ static esp_err_t HTTP_Schedule_Set_callback(httpd_req_t *request)
 		return HTTP_Upload_Reject(request, "400 Bad Request", "定时换图参数无效");
 	}
 
-	unsigned long minutes_value = strtoul(minutes, NULL, 10);
+	tap_result = httpd_query_key_value(query, "tapEnabled", tap_enabled, sizeof(tap_enabled));
+	if (tap_result == ESP_ERR_NOT_FOUND) // 兼容只提交定时与顺序的网页
+	{
+		NVS_Get_Album_Schedule(&schedule);
+	}
+	else if (tap_result == ESP_OK && (tap_enabled[0] == '0' || tap_enabled[0] == '1'))
+	{
+		schedule.tap_enabled = tap_enabled[0] == '1';
+	}
+	else
+	{
+		return HTTP_Upload_Reject(request, "400 Bad Request", "敲一敲换图参数无效");
+	}
+
+	minutes_value = strtoul(minutes, NULL, 10);
 	if (minutes_value == 0 || minutes_value > ALBUM_SCHEDULE_MAX_MINUTES)
 	{
 		return HTTP_Send_JSON(request, "400 Bad Request", "{\"message\":\"换图间隔至少为 1 分钟\"}");
 	}
-	const album_schedule_t schedule = {
-		.minutes = (uint32_t)minutes_value,
-		.enabled = enabled[0] == '1',
-		.random = random[0] == '1',
-	};
+	schedule.minutes = (uint32_t)minutes_value;
+	schedule.enabled = enabled[0] == '1';
+	schedule.random = random[0] == '1';
 	if (NVS_Set_Album_Schedule(&schedule) == false)
 	{
-		return HTTP_Send_JSON(request, "500 Internal Server Error", "{\"message\":\"定时设置保存失败\"}");
+		return HTTP_Send_JSON(request, "500 Internal Server Error", "{\"message\":\"换图设置保存失败\"}");
 	}
-	return HTTP_Send_JSON(request, "200 OK", "{\"message\":\"定时设置已保存\"}");
+	return HTTP_Send_JSON(request, "200 OK", "{\"message\":\"换图设置已保存\"}");
 }
 
 /**
@@ -874,4 +891,13 @@ static esp_err_t HTTP_Upload_Reject(httpd_req_t *request, const char *status, co
 	httpd_resp_set_hdr(request, "Connection", "close");
 	HTTP_Send_JSON(request, status, response);
 	return ESP_FAIL;
+}
+/**
+ * @brief 在上传失败响应中返回实际的接收或存储错误。
+ */
+static esp_err_t HTTP_Upload_Failure(httpd_req_t *request, const char *message, esp_err_t error)
+{
+	char detail[128]; // 网页显示的故障阶段及 SDK 错误名
+	snprintf(detail, sizeof(detail), "%s（%s）", message, esp_err_to_name(error));
+	return HTTP_Upload_Reject(request, "500 Internal Server Error", detail);
 }

@@ -18,8 +18,15 @@
 #define WIFI_AP_MAX_CONNECTIONS 1
 #define WIFI_AP_CONNECT_WINDOW_MS 90000
 
+typedef enum
+{
+	WIFI_AP_WAITING,
+	WIFI_AP_CONNECTED,
+	WIFI_AP_FINISHED,
+} wifi_ap_state_t;
+
 void WIFI_AP_Init(void);
 void WIFI_AP_Stop(void);
-bool WIFI_AP_Should_Sleep(void);
+wifi_ap_state_t WIFI_AP_Get_State(void);
 
 #endif /* BSP_WIFI_AP_H */

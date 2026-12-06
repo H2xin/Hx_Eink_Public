@@ -523,7 +523,7 @@ bool IMAGE_Album_Has_Next(void)
 
 /**
  * @brief 跳过空槽和当前画面，按顺序或随机预约下一张照片。
- * @note 仅由定时唤醒流程调用，此时热点尚未开启。
+ * @note 热点开启时，只在没有设备连接的情况下调用。
  */
 void IMAGE_Show_Next(bool random)
 {
@@ -542,8 +542,9 @@ void IMAGE_Show_Next(bool random)
 			candidates[count++] = slot;
 		}
 	}
-	if (count == 0)
+	if (count == 0) // 已显示唯一一张照片，或相册还没有照片
 	{
+		ESP_LOGI(TAG, "相册没有下一张可显示的照片");
 		return;
 	}
 

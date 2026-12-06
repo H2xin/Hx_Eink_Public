@@ -108,7 +108,8 @@
 		.album-status:empty { display: none; }
 		.album-status.error { color: var(--danger); }
 		.album-destination { margin-bottom: 10px; }
-		.schedule-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+		.schedule-toggles { display: grid; gap: 8px; }
+		.schedule-toggles .switch-row { min-height: 48px; }
 		.schedule-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin: 12px 0 0; padding: 14px 0 0; border: 0; border-top: 1px solid var(--border); min-width: 0; }
 		.schedule-field { display: grid; gap: 6px; align-content: start; min-width: 0; font-size: 14px; }
 		.schedule-interval { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -448,12 +449,13 @@
 		</section>
 		<section id="schedule" class="card album-card" aria-labelledby="schedule-title" hidden>
 			<form id="schedule-form">
-				<div class="schedule-heading">
-					<h2 id="schedule-title">定时换图</h2>
-					<label class="switch-row">开启<input id="schedule-enabled" type="checkbox" role="switch" aria-label="开启定时换图" aria-controls="schedule-fields" disabled></label>
+				<h2 id="schedule-title">换图设置</h2>
+				<div class="schedule-toggles">
+					<label class="switch-row">定时换图<input id="schedule-enabled" type="checkbox" role="switch" aria-controls="schedule-interval" disabled></label>
+					<label class="switch-row">敲一敲换图<input id="tap-enabled" type="checkbox" role="switch" disabled></label>
 				</div>
-				<fieldset id="schedule-fields" class="schedule-fields" aria-label="定时换图设置" hidden disabled>
-					<div class="schedule-field">
+				<fieldset id="schedule-fields" class="schedule-fields" aria-label="间隔与换图方式" hidden disabled>
+					<div id="schedule-interval" class="schedule-field" hidden>
 						<span>换图间隔</span>
 						<div class="schedule-interval">
 							<label><input id="schedule-hours" type="number" min="0" max="999" step="1" value="1" inputmode="numeric" required aria-label="换图间隔小时数">小时</label>
@@ -466,7 +468,7 @@
 				</fieldset>
 				<p id="schedule-status" class="album-status" role="status"></p>
 				<div class="schedule-actions">
-					<p id="schedule-hint" class="hint" hidden>手机断开热点后，设备进入深睡并开始计时。</p>
+					<p id="schedule-hint" class="hint" hidden>手机断开热点后，设备进入深睡。</p>
 					<button id="schedule-retry" class="text-button" type="button" hidden>重新读取</button>
 					<button id="schedule-save" class="primary" type="submit" disabled>保存设置</button>
 				</div>

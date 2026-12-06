@@ -1,5 +1,7 @@
 #include "led.h"
 
+static atomic_bool hotspot_active; // 电池版热点会话是否在运行
+
 /**
  * @brief 初始化板载蓝灯的 PWM，默认熄灭。
  */
@@ -44,7 +46,17 @@ void LED_Set_Brightness(uint8_t brightness)
 }
 
 /**
- * @brief 根据图片接收、刷屏和设备故障状态更新板载蓝灯。
+ * @brief 设置电池版热点开启期间的常亮状态。
+ *
+ * @param[in] active 电池版热点是否开启。
+ */
+void LED_Set_Hotspot_Active(bool active)
+{
+	hotspot_active = active;
+}
+
+/**
+ * @brief 更新板载蓝灯，热点开启期间优先常亮。
  *
  * @param[in] arg 任务参数，当前不使用。
  */
@@ -70,32 +82,39 @@ void LED_Task(void *arg)
 
 		/**灯效更新**/
 		uint8_t brightness = 0;
-		if (status.state == IMAGE_STATE_RECEIVING || status.state == IMAGE_STATE_QUEUED ||
-			status.state == IMAGE_STATE_REFRESHING)
+		if (hotspot_active == true) // 热点开启后，收图或刷屏期间也保持常亮
 		{
+			breathing = false;
+			brightness = LED_BRIGHTNESS_MAX;
+		}
+		else if (status.state == IMAGE_STATE_RECEIVING || status.state == IMAGE_STATE_QUEUED ||
+				 status.state == IMAGE_STATE_REFRESHING) // 热点关闭时收图或刷屏使用呼吸灯
+		{
+			const uint8_t min_brightness = 5; // 呼吸最低占空比约 2%
+			const TickType_t half = pdMS_TO_TICKS(400); // 渐亮或渐暗各 400 ms
+
 			if (breathing == false)
 			{
 				phase_start = now;
 				breathing = true;
 			}
 			const TickType_t elapsed = now - phase_start;
-			const TickType_t half = pdMS_TO_TICKS(LED_BREATH_HALF_MS);
 			TickType_t phase = elapsed % (2 * half);
 			if (phase > half)
 			{
 				phase = 2 * half - phase;
 			}
-			brightness = LED_BREATH_MIN + (LED_BRIGHTNESS_MAX - LED_BREATH_MIN) * phase / half;
+			brightness = min_brightness + (LED_BRIGHTNESS_MAX - min_brightness) * phase / half;
 		}
 		else
 		{
 			breathing = false;
-			if (device_fault == true)
+			if (device_fault == true) // 故障时常亮
 			{
 				brightness = LED_BRIGHTNESS_MAX;
 			}
 		}
 		LED_Set_Brightness(brightness);
-		vTaskDelay(pdMS_TO_TICKS(LED_STEP_MS));
+		vTaskDelay(pdMS_TO_TICKS(20)); // 每 20 ms 更新一次灯效
 	}
 }

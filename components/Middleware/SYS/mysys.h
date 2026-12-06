@@ -7,14 +7,11 @@
 #define Eink_Version Power_USB // 开源模块版默认 USB 供电
 #endif
 
-#define KEY_TEST_MODE 1 // 上电只运行震动开关测试，设为 0 恢复正常启动
-
 /* 主程序及 SYS 使用的公用接口。 */
 #include "freertos/FreeRTOS.h" // FreeRTOS 基础定义
 #include "freertos/task.h"	   // 任务创建与延时
 
 /* 主程序使用的 BSP 接口。 */
-#include "key.h"		 // 震动开关测试
 #include "led.h"		 // 板载 LED
 #include "eink.h"		 // 六色墨水屏
 #include "bsp_image.h"	 // 图片存储与显示通知

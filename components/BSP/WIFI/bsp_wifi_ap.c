@@ -69,26 +69,31 @@ void WIFI_AP_Init(void)
 }
 
 /**
- * @brief 首次等待连接最多 90 秒，连接过的设备断开后即可关闭热点。
+ * @brief 获取热点的等候、已连接或会话结束状态。
  */
-bool WIFI_AP_Should_Sleep(void)
+wifi_ap_state_t WIFI_AP_Get_State(void)
 {
-	wifi_sta_list_t stations;
-	esp_err_t ret = esp_wifi_ap_get_sta_list(&stations);
-	if (ret == ESP_OK) // 使用驱动的连接列表，避免等待事件派发
+	wifi_sta_list_t stations; // 驱动当前的热点连接列表
+	esp_err_t ret = esp_wifi_ap_get_sta_list(&stations); // 当前连接查询结果
+
+	if (ret == ESP_OK) // 直接读取连接列表，避免等待事件派发
 	{
-		if (stations.num > 0)
+		if (stations.num > 0) // 手机或电脑仍连接热点
 		{
 			client_seen = true;
-			return false;
+			return WIFI_AP_CONNECTED;
 		}
 	}
 	else if (client_connected == true) // 暂时读不到列表时沿用已知连接状态
 	{
-		return false;
+		return WIFI_AP_CONNECTED;
 	}
 
-	return client_seen == true || xTaskGetTickCount() - ap_started_at >= pdMS_TO_TICKS(WIFI_AP_CONNECT_WINDOW_MS);
+	if (client_seen == true || xTaskGetTickCount() - ap_started_at >= pdMS_TO_TICKS(WIFI_AP_CONNECT_WINDOW_MS)) // 已断开或等待超时
+	{
+		return WIFI_AP_FINISHED;
+	}
+	return WIFI_AP_WAITING;
 }
 
 /**

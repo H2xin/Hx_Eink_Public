@@ -57,7 +57,9 @@ const albumPreviewStatus = document.querySelector('#album-preview-status');
 const scheduleCard = document.querySelector('#schedule');
 const scheduleForm = document.querySelector('#schedule-form');
 const scheduleEnabled = document.querySelector('#schedule-enabled');
+const tapEnabled = document.querySelector('#tap-enabled');
 const scheduleFields = document.querySelector('#schedule-fields');
+const scheduleInterval = document.querySelector('#schedule-interval');
 const scheduleHours = document.querySelector('#schedule-hours');
 const scheduleMinutes = document.querySelector('#schedule-minutes');
 const scheduleOrder = document.querySelector('#schedule-order');
@@ -175,8 +177,12 @@ async function fetchAlbum(path, {method = 'GET', raw = false, revision, controll
 function updateScheduleControls() {
 	const unavailable = !connected || scheduleBusy || uploading || scheduleSettings === null;
 	scheduleEnabled.disabled = unavailable;
-	scheduleFields.hidden = !scheduleEnabled.checked;
+	tapEnabled.disabled = unavailable;
+	scheduleFields.hidden = !scheduleEnabled.checked && !tapEnabled.checked;
 	scheduleFields.disabled = unavailable || scheduleFields.hidden;
+	scheduleInterval.hidden = !scheduleEnabled.checked;
+	scheduleHours.disabled = scheduleInterval.hidden;
+	scheduleMinutes.disabled = scheduleInterval.hidden;
 	scheduleHint.hidden = scheduleFields.hidden;
 	scheduleRetry.disabled = !connected || scheduleBusy || uploading;
 	scheduleSave.disabled = unavailable;
@@ -191,17 +197,18 @@ async function loadSchedule() {
 	if (scheduleBusy || scheduleCard.hidden) return;
 	scheduleBusy = true;
 	scheduleRetry.hidden = true;
-	setScheduleStatus('正在读取定时设置…');
+	setScheduleStatus('正在读取换图设置…');
 	updateScheduleControls();
 	try {
 		scheduleSettings = await fetchAlbum('/api/album/schedule');
 		scheduleEnabled.checked = scheduleSettings.enabled;
+		tapEnabled.checked = scheduleSettings.tapEnabled ?? true;
 		scheduleHours.value = Math.floor(scheduleSettings.minutes / 60);
 		scheduleMinutes.value = scheduleSettings.minutes % 60;
 		scheduleOrder.value = scheduleSettings.random ? 'random' : 'sequence';
 		setScheduleStatus('');
 	} catch {
-		setScheduleStatus('暂时无法读取定时设置。', true);
+		setScheduleStatus('暂时无法读取换图设置。', true);
 		scheduleRetry.hidden = false;
 	} finally {
 		scheduleBusy = false;
@@ -209,30 +216,33 @@ async function loadSchedule() {
 	}
 }
 
-scheduleEnabled.addEventListener('change', () => {
-	setScheduleStatus('');
-	updateScheduleControls();
-});
+for (const toggle of [scheduleEnabled, tapEnabled]) {
+	toggle.addEventListener('change', () => {
+		setScheduleStatus('');
+		updateScheduleControls();
+	});
+}
 scheduleRetry.addEventListener('click', loadSchedule);
 scheduleForm.addEventListener('submit', async event => {
 	event.preventDefault();
 	if (scheduleSave.disabled) return;
 	const enabled = scheduleEnabled.checked;
+	const tap = tapEnabled.checked;
 	const minutes = enabled ? scheduleHours.valueAsNumber * 60 + scheduleMinutes.valueAsNumber : scheduleSettings.minutes;
-	const random = enabled ? scheduleOrder.value === 'random' : scheduleSettings.random;
+	const random = scheduleOrder.value === 'random';
 	if (enabled && minutes < 1) {
 		setScheduleStatus('换图间隔至少为 1 分钟。', true);
 		scheduleMinutes.focus();
 		return;
 	}
-	const query = new URLSearchParams({enabled: Number(enabled), minutes, random: Number(random)});
+	const query = new URLSearchParams({enabled: Number(enabled), minutes, random: Number(random), tapEnabled: Number(tap)});
 	scheduleBusy = true;
 	setScheduleStatus('正在保存…');
 	updateScheduleControls();
 	try {
 		await fetchAlbum(`/api/album/schedule?${query}`, {method: 'POST'});
-		scheduleSettings = {enabled, minutes, random};
-		setScheduleStatus(enabled ? '定时换图已开启。' : '定时换图已关闭。');
+		scheduleSettings = {enabled, minutes, random, tapEnabled: tap};
+		setScheduleStatus('换图设置已保存。');
 	} catch (error) {
 		setScheduleStatus(error.message, true);
 	} finally {

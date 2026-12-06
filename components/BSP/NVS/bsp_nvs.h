@@ -14,6 +14,7 @@ typedef struct
 	uint32_t minutes;
 	uint8_t enabled;
 	uint8_t random;
+	uint8_t tap_enabled; // 1 表示允许双敲换图
 } album_schedule_t;
 
 void nvs_init(void);
