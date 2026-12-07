@@ -24,7 +24,7 @@ void app_main(void)
 	xTaskCreate(LED_Task, "LED_Task", 2048, NULL, 6, NULL);					// 高于 HTTP 收图和 SPI 写屏，及时更新亮度
 	xTaskCreate(EINK_Task, "EINK_Task", 4096, NULL, 2, &image_task_handle); // 等待完整图片后刷新
 #if Eink_Version == Power_BAT
-	if (boot_action == POWER_BOOT_HOTSPOT || boot_action == POWER_BOOT_NEXT_IMAGE) // 刷屏过程中也可能开启热点，需要网页电量
+	if (boot_action != POWER_BOOT_TIMED_IMAGE) // 热点页面需要电量采样
 	{
 		ADC_Init();
 		xTaskCreate(Sensor_Task, "Sensor_Task", 2048, NULL, 1, NULL);

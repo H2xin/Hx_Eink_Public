@@ -452,7 +452,7 @@
 				<h2 id="schedule-title">换图设置</h2>
 				<div class="schedule-toggles">
 					<label class="switch-row">定时换图<input id="schedule-enabled" type="checkbox" role="switch" aria-controls="schedule-interval" disabled></label>
-					<label class="switch-row">敲一敲换图<input id="tap-enabled" type="checkbox" role="switch" disabled></label>
+					<label class="switch-row">摇一摇换图<input id="shake-enabled" type="checkbox" role="switch" disabled></label>
 				</div>
 				<fieldset id="schedule-fields" class="schedule-fields" aria-label="间隔与换图方式" hidden disabled>
 					<div id="schedule-interval" class="schedule-field" hidden>
@@ -468,7 +468,7 @@
 				</fieldset>
 				<p id="schedule-status" class="album-status" role="status"></p>
 				<div class="schedule-actions">
-					<p id="schedule-hint" class="hint" hidden>手机断开热点后，设备进入深睡。</p>
+					<p id="schedule-hint" class="hint" hidden>摇醒时换图并开启热点。刷完无人连接，或手机断开后，设备会回到深睡。</p>
 					<button id="schedule-retry" class="text-button" type="button" hidden>重新读取</button>
 					<button id="schedule-save" class="primary" type="submit" disabled>保存设置</button>
 				</div>

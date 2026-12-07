@@ -358,7 +358,7 @@ static esp_err_t HTTP_Transfer_Test_callback(httpd_req_t *request)
 }
 
 /**
- * @brief 读取定时和双敲开关、间隔及换图顺序。
+ * @brief 读取定时和摇晃开关、间隔及换图顺序。
  */
 static esp_err_t HTTP_Schedule_Get_callback(httpd_req_t *request)
 {
@@ -376,8 +376,8 @@ static esp_err_t HTTP_Schedule_Get_callback(httpd_req_t *request)
 	{
 		random = "true";
 	}
-	snprintf(response, sizeof(response), "{\"enabled\":%s,\"minutes\":%" PRIu32 ",\"random\":%s,\"tapEnabled\":%s}",
-		enabled, schedule.minutes, random, schedule.tap_enabled == 1 ? "true" : "false");
+	snprintf(response, sizeof(response), "{\"enabled\":%s,\"minutes\":%" PRIu32 ",\"random\":%s,\"shakeEnabled\":%s}",
+		enabled, schedule.minutes, random, schedule.shake_enabled == 1 ? "true" : "false");
 	return HTTP_Send_JSON(request, "200 OK", response);
 }
 
@@ -390,8 +390,8 @@ static esp_err_t HTTP_Schedule_Set_callback(httpd_req_t *request)
 	char enabled[2];
 	char minutes[6];
 	char random[2];
-	char tap_enabled[2]; // 双敲开关，缺省时沿用设备设置
-	esp_err_t tap_result; // 双敲开关解析结果
+	char shake_enabled[2]; // 摇晃开关，缺省时沿用设备设置
+	esp_err_t shake_result; // 摇晃开关解析结果
 	unsigned long minutes_value; // 定时间隔，单位分钟
 	album_schedule_t schedule; // 待保存的换图设置
 
@@ -405,18 +405,18 @@ static esp_err_t HTTP_Schedule_Set_callback(httpd_req_t *request)
 		return HTTP_Upload_Reject(request, "400 Bad Request", "定时换图参数无效");
 	}
 
-	tap_result = httpd_query_key_value(query, "tapEnabled", tap_enabled, sizeof(tap_enabled));
-	if (tap_result == ESP_ERR_NOT_FOUND) // 兼容只提交定时与顺序的网页
+	shake_result = httpd_query_key_value(query, "shakeEnabled", shake_enabled, sizeof(shake_enabled));
+	if (shake_result == ESP_ERR_NOT_FOUND) // 兼容只提交定时与顺序的网页
 	{
 		NVS_Get_Album_Schedule(&schedule);
 	}
-	else if (tap_result == ESP_OK && (tap_enabled[0] == '0' || tap_enabled[0] == '1'))
+	else if (shake_result == ESP_OK && (shake_enabled[0] == '0' || shake_enabled[0] == '1'))
 	{
-		schedule.tap_enabled = tap_enabled[0] == '1';
+		schedule.shake_enabled = shake_enabled[0] == '1';
 	}
 	else
 	{
-		return HTTP_Upload_Reject(request, "400 Bad Request", "敲一敲换图参数无效");
+		return HTTP_Upload_Reject(request, "400 Bad Request", "摇一摇换图参数无效");
 	}
 
 	minutes_value = strtoul(minutes, NULL, 10);

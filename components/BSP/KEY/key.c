@@ -1,95 +1,145 @@
 #include "key.h"
 
-static QueueHandle_t tap_queue; // 敲击事件队列
-static int64_t last_edge_us = -1; // 上一个下降沿时间，单位微秒
+static QueueHandle_t shake_queue; // C06 双边沿时间戳队列
+
+typedef struct
+{
+	int64_t first_us; // 首次跳变时间，单位微秒
+	int64_t last_us; // 最近一次跳变时间，单位微秒
+	uint64_t edges; // 已捕获的双边沿数
+} key_shake_group_t;
+
+static key_shake_group_t shake_group; // 正在收集的振动
 
 static void KEY_Configure_Input(gpio_int_type_t interrupt_type);
 
 /**
- * @brief 将静默后的第一个下降沿作为一次敲击。
+ * @brief 将 C06 双边沿时间送入振动队列。
  */
-static void KEY_Falling_Edge_callback(void *arg)
+static void KEY_C06_Edge_callback(void *arg)
 {
-	QueueHandle_t queue = arg; // 敲击事件队列
-	int64_t now_us = esp_timer_get_time();	  // 当前下降沿时间，单位微秒
-	int64_t previous_edge_us = last_edge_us; // 上一个下降沿时间，单位微秒
-	BaseType_t task_woken = pdFALSE;		  // 是否需要切换到接收任务
+	QueueHandle_t queue = arg; // 当前接收振动的队列
+	int64_t edge_us = esp_timer_get_time(); // 本次跳变时间，单位微秒
+	BaseType_t task_woken = pdFALSE; // 是否唤醒了接收任务
 
-	last_edge_us = now_us;
-	if (previous_edge_us >= 0 && now_us - previous_edge_us < 80000) // 相邻下降沿间隔不足 80 ms，仍属同一次敲击
-	{
-		return;
-	}
-	xQueueSendFromISR(queue, &now_us, &task_woken);
-	if (task_woken == pdTRUE) // 接收任务已就绪，立即切换
+	xQueueSendFromISR(queue, &edge_us, &task_woken); // 队列满时丢弃本次跳变
+	if (task_woken == pdTRUE) // 接收任务已就绪
 	{
 		portYIELD_FROM_ISR();
 	}
 }
 
 /**
- * @brief 配置震动开关及其下降沿中断。
+ * @brief 配置 C06 上拉输入及双边沿中断。
  */
 void KEY_Init(void)
 {
-	tap_queue = xQueueCreate(32, sizeof(int64_t)); // 暂存最多 32 次敲击的微秒时间戳
-	KEY_Configure_Input(GPIO_INTR_NEGEDGE);
+	shake_queue = xQueueCreate(512, sizeof(int64_t)); // 暂存双边沿的微秒时间戳
+	shake_group = (key_shake_group_t){0};
+	KEY_Configure_Input(GPIO_INTR_ANYEDGE);
 	gpio_install_isr_service(0);
-	gpio_isr_handler_add(KEY_GPIO, KEY_Falling_Edge_callback, tap_queue);
+	gpio_isr_handler_add(KEY_GPIO, KEY_C06_Edge_callback, shake_queue);
 }
 
 /**
- * @brief 读取一次敲击的中断时间戳。
- *
- * @param[in] timeout 等待敲击的系统节拍数。
- * @return 时间戳单位为微秒，等待超时返回 -1。
+ * @brief 按持续时间和平均跳变密度判定一组摇晃。
  */
-int64_t KEY_Wait_Tap(TickType_t timeout)
+static bool KEY_Is_Shake(uint64_t span_us, uint64_t edges)
 {
-	int64_t tap_us; // 队列内敲击的时间戳，单位微秒
-
-	if (xQueueReceive(tap_queue, &tap_us, timeout) == pdTRUE) // 收到一条有效敲击
-	{
-		return tap_us;
-	}
-	return -1;
+	return span_us >= 900000 && edges * 1000000 >= span_us * 1250; // 最少 900 ms，平均至少 1250 沿/秒
 }
 
 /**
- * @brief 结束本轮敲击接收，关闭中断并释放队列。
+ * @brief 记录双边沿并在静默后判定摇晃。
+ *
+ * @param[in] timeout 等待首沿的系统节拍数。
+ * @return 静止、正在收集振动或已确认摇晃。
+ */
+key_shake_state_t KEY_Wait_Shake(TickType_t timeout)
+{
+	TickType_t start_tick = xTaskGetTickCount(); // 本次等待的起点
+	TickType_t remaining = timeout; // 本次调用剩余等待节拍
+	TickType_t elapsed; // 已等待的节拍数
+	TickType_t wait_ticks; // 取样与结束本组所允许等待的节拍
+	int64_t edge_us; // 本次跳变时刻，单位微秒
+	int64_t sample_us; // 事件时刻或当前时间，单位微秒
+	BaseType_t received; // 是否收到跳变
+	bool detected; // 是否结束一组有效摇晃
+
+	while (remaining > 0)
+	{
+		wait_ticks = remaining;
+		if (shake_group.edges != 0 && wait_ticks > pdMS_TO_TICKS(KEY_C06_GROUP_GAP_MS))
+		{
+			wait_ticks = pdMS_TO_TICKS(KEY_C06_GROUP_GAP_MS); // 静默后尽快判定当前组
+		}
+		received = xQueueReceive(shake_queue, &edge_us, wait_ticks);
+		sample_us = received == pdTRUE ? edge_us : esp_timer_get_time();
+		detected = false;
+		if (shake_group.edges != 0 && sample_us - shake_group.last_us >= KEY_C06_GROUP_GAP_MS * 1000LL)
+		{
+			detected = KEY_Is_Shake((uint64_t)(shake_group.last_us - shake_group.first_us), shake_group.edges);
+			shake_group.edges = 0;
+		}
+		if (received == pdTRUE)
+		{
+			if (shake_group.edges == 0)
+			{
+				shake_group.first_us = edge_us;
+			}
+			shake_group.last_us = edge_us;
+			shake_group.edges++;
+		}
+		if (detected == true)
+		{
+			return KEY_SHAKE_DETECTED;
+		}
+		if (received == pdFALSE && shake_group.edges == 0) // 首沿未到，或本组短促振动已结束
+		{
+			return KEY_SHAKE_IDLE;
+		}
+		elapsed = xTaskGetTickCount() - start_tick;
+		if (elapsed >= timeout)
+		{
+			break;
+		}
+		remaining = timeout - elapsed;
+	}
+	return shake_group.edges == 0 ? KEY_SHAKE_IDLE : KEY_SHAKE_COLLECTING;
+}
+
+/**
+ * @brief 关闭双边沿中断并释放振动队列。
  */
 void KEY_Stop(void)
 {
 	gpio_isr_handler_remove(KEY_GPIO);
-	vQueueDelete(tap_queue);
+	vQueueDelete(shake_queue);
 }
 
 /**
- * @brief 等敲击开关释放，启用 GPIO5 低电平深睡唤醒。
+ * @brief 以 GPIO5 当前电平的反向电平作为深睡唤醒条件。
  */
 void KEY_Enable_Deep_Sleep_Wakeup(void)
 {
+	int idle_level; // 开关入睡前的电平
+
 	KEY_Configure_Input(GPIO_INTR_DISABLE);
-	if (gpio_get_level(KEY_GPIO) == 0) // 开关仍导通时先等待释放
-	{
-		ESP_LOGI("KEY", "GPIO%d 为低电平，等待敲击开关释放", KEY_GPIO);
-		do
-		{
-			vTaskDelay(pdMS_TO_TICKS(20)); // 每 20 ms 检查一次
-		} while (gpio_get_level(KEY_GPIO) == 0);
-	}
-	esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown(1ULL << KEY_GPIO, ESP_GPIO_WAKEUP_GPIO_LOW); // GPIO5 低电平唤醒
+	idle_level = gpio_get_level(KEY_GPIO);
+	esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown(1ULL << KEY_GPIO,
+		idle_level == 0 ? ESP_GPIO_WAKEUP_GPIO_HIGH : ESP_GPIO_WAKEUP_GPIO_LOW);
+	ESP_LOGI("KEY", "GPIO%d 入睡电平=%d，唤醒电平=%d", KEY_GPIO, idle_level, 1 - idle_level);
 }
 
 /**
  * @brief 将 GPIO5 切到普通输入并开启上拉。
  *
- * @param[in] interrupt_type 运行时用下降沿，入睡前关闭运行时中断。
+ * @param[in] interrupt_type 运行时用双边沿，入睡前关闭运行时中断。
  */
 static void KEY_Configure_Input(gpio_int_type_t interrupt_type)
 {
 	gpio_config_t config = {
-		.pin_bit_mask = 1ULL << KEY_GPIO, // 敲击开关引脚
+		.pin_bit_mask = 1ULL << KEY_GPIO, // C06 振动开关引脚
 		.mode = GPIO_MODE_INPUT, // 输入模式
 		.pull_up_en = GPIO_PULLUP_ENABLE, // 开关断开时保持高电平
 		.pull_down_en = GPIO_PULLDOWN_DISABLE, // 关闭下拉

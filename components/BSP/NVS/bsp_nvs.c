@@ -17,7 +17,7 @@ void nvs_init(void)
 }
 
 /**
- * @brief 读取换图设置，默认开启双敲，关闭定时换图并预设一小时。
+ * @brief 读取换图设置，默认开启摇晃切换休眠，关闭定时换图并预设一小时。
  */
 void NVS_Get_Album_Schedule(album_schedule_t *schedule)
 {
@@ -25,7 +25,7 @@ void NVS_Get_Album_Schedule(album_schedule_t *schedule)
 	album_schedule_t saved;
 	size_t length = sizeof(saved);
 
-	*schedule = (album_schedule_t){.minutes = 60, .tap_enabled = 1};
+	*schedule = (album_schedule_t){.minutes = 60, .shake_enabled = 1};
 	esp_err_t ret = nvs_open("eink_schedule", NVS_READONLY, &handle);
 	if (ret == ESP_OK)
 	{
@@ -33,13 +33,13 @@ void NVS_Get_Album_Schedule(album_schedule_t *schedule)
 		if (ret == ESP_ERR_NVS_NOT_FOUND)
 		{
 			ret = nvs_get_blob(handle, "settings", &saved, &length);
-			saved.tap_enabled = 1; // 旧记录在这个字节只有结构体填充
+			saved.shake_enabled = 1; // 旧记录在这个字节只有结构体填充
 		}
 		nvs_close(handle);
 	}
 	if (ret == ESP_OK && length == sizeof(saved) && saved.minutes > 0 &&
 		saved.minutes <= ALBUM_SCHEDULE_MAX_MINUTES && saved.enabled <= 1 &&
-		saved.random <= 1 && saved.tap_enabled <= 1)
+		saved.random <= 1 && saved.shake_enabled <= 1)
 	{
 		*schedule = saved;
 	}
@@ -50,7 +50,7 @@ void NVS_Get_Album_Schedule(album_schedule_t *schedule)
 }
 
 /**
- * @brief 一次提交间隔、顺序、定时开关和双敲开关。
+ * @brief 一次提交间隔、顺序、定时开关和摇晃开关。
  */
 bool NVS_Set_Album_Schedule(const album_schedule_t *schedule)
 {

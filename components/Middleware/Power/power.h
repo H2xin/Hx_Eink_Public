@@ -15,13 +15,10 @@
 #include "key.h"
 #include "led.h"
 
-#define POWER_TAP_WINDOW_MS 3000 // 每组敲击的判断窗口，单位 ms
-
 typedef enum
 {
-	POWER_BOOT_IDLE,
 	POWER_BOOT_HOTSPOT,
-	POWER_BOOT_NEXT_IMAGE,
+	POWER_BOOT_RESUMED,
 	POWER_BOOT_TIMED_IMAGE,
 } power_boot_action_t;
 

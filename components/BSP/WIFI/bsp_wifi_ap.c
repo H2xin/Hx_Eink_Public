@@ -69,7 +69,7 @@ void WIFI_AP_Init(void)
 }
 
 /**
- * @brief 获取热点的等候、已连接或会话结束状态。
+ * @brief 获取热点连接状态，区分断开和首次连接超时。
  */
 wifi_ap_state_t WIFI_AP_Get_State(void)
 {
@@ -89,9 +89,13 @@ wifi_ap_state_t WIFI_AP_Get_State(void)
 		return WIFI_AP_CONNECTED;
 	}
 
-	if (client_seen == true || xTaskGetTickCount() - ap_started_at >= pdMS_TO_TICKS(WIFI_AP_CONNECT_WINDOW_MS)) // 已断开或等待超时
+	if (client_seen == true) // 本轮连过的设备已全部断开
 	{
-		return WIFI_AP_FINISHED;
+		return WIFI_AP_DISCONNECTED;
+	}
+	if (xTaskGetTickCount() - ap_started_at >= pdMS_TO_TICKS(WIFI_AP_CONNECT_WINDOW_MS)) // 首次连接超时
+	{
+		return WIFI_AP_TIMEOUT;
 	}
 	return WIFI_AP_WAITING;
 }

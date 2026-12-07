@@ -22,7 +22,8 @@ typedef enum
 {
 	WIFI_AP_WAITING,
 	WIFI_AP_CONNECTED,
-	WIFI_AP_FINISHED,
+	WIFI_AP_DISCONNECTED,
+	WIFI_AP_TIMEOUT,
 } wifi_ap_state_t;
 
 void WIFI_AP_Init(void);
