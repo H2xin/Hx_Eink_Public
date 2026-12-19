@@ -75,7 +75,7 @@ void POWER_Task(void *arg)
 		{
 			POWER_Wait_For_Image(); // 先让首次引导处理完毕
 			sleep_after_refresh = action == POWER_BOOT_RESUMED && IMAGE_Album_Has_Next(); // 有下一张照片时，热点窗口跟随本次刷屏
-			ESP_LOGI("POWER", "%s，准备切换本地照片", action == POWER_BOOT_RESUMED ? "摇一摇唤醒" : "定时唤醒");
+			ESP_LOGI("POWER", "准备切换本地照片，摇晃唤醒=%d", action == POWER_BOOT_RESUMED);
 			IMAGE_Show_Next(schedule.random == 1);
 		}
 	}
@@ -97,7 +97,7 @@ void POWER_Task(void *arg)
 	}
 	if (sleep_requested == false) // 热点关闭后继续清醒
 	{
-		ESP_LOGI("POWER", "保持清醒，摇一摇切换休眠%s", schedule.shake_enabled == 1 ? "开启" : "关闭");
+		ESP_LOGI("POWER", "保持清醒，摇一摇切换休眠=%d", schedule.shake_enabled == 1);
 		while (1)
 		{
 			if (KEY_Wait_Shake(pdMS_TO_TICKS(100)) == KEY_SHAKE_DETECTED && schedule.shake_enabled == 1)
@@ -217,6 +217,6 @@ static void POWER_Enter_Sleep(bool shake_enabled)
 		esp_sleep_enable_timer_wakeup((uint64_t)remaining_us);
 		ESP_LOGI("POWER", "下次定时换图约 %lu 秒后", (unsigned long)((remaining_us + 999999) / 1000000));
 	}
-	ESP_LOGI("POWER", "进入深睡，摇晃唤醒%s", shake_enabled ? "开启" : "关闭");
+	ESP_LOGI("POWER", "进入深睡，摇晃唤醒=%d", shake_enabled);
 	esp_deep_sleep_start();
 }

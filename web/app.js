@@ -230,7 +230,10 @@ scheduleForm.addEventListener('submit', async event => {
 	const enabled = scheduleEnabled.checked;
 	const shake = shakeEnabled.checked;
 	const minutes = enabled ? scheduleHours.valueAsNumber * 60 + scheduleMinutes.valueAsNumber : scheduleSettings.minutes;
-	const random = (enabled || shake) ? scheduleOrder.value === 'random' : scheduleSettings.random;
+	let random = scheduleSettings.random;
+	if (enabled === true || shake === true) {
+		random = scheduleOrder.value === 'random';
+	}
 	if (enabled && minutes < 1) {
 		setScheduleStatus('换图间隔至少为 1 分钟。', true);
 		scheduleMinutes.focus();

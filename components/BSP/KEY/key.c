@@ -74,7 +74,14 @@ key_shake_state_t KEY_Wait_Shake(TickType_t timeout)
 			wait_ticks = pdMS_TO_TICKS(KEY_C06_GROUP_GAP_MS); // 静默后尽快判定当前组
 		}
 		received = xQueueReceive(shake_queue, &edge_us, wait_ticks);
-		sample_us = received == pdTRUE ? edge_us : esp_timer_get_time();
+		if (received == pdTRUE)
+		{
+			sample_us = edge_us;
+		}
+		else
+		{
+			sample_us = esp_timer_get_time();
+		}
 		detected = false;
 		if (shake_group.edges != 0 && sample_us - shake_group.last_us >= KEY_C06_GROUP_GAP_MS * 1000LL)
 		{
@@ -105,7 +112,11 @@ key_shake_state_t KEY_Wait_Shake(TickType_t timeout)
 		}
 		remaining = timeout - elapsed;
 	}
-	return shake_group.edges == 0 ? KEY_SHAKE_IDLE : KEY_SHAKE_COLLECTING;
+	if (shake_group.edges == 0)
+	{
+		return KEY_SHAKE_IDLE;
+	}
+	return KEY_SHAKE_COLLECTING;
 }
 
 /**
@@ -126,8 +137,14 @@ void KEY_Enable_Deep_Sleep_Wakeup(void)
 
 	KEY_Configure_Input(GPIO_INTR_DISABLE);
 	idle_level = gpio_get_level(KEY_GPIO);
-	esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown(1ULL << KEY_GPIO,
-		idle_level == 0 ? ESP_GPIO_WAKEUP_GPIO_HIGH : ESP_GPIO_WAKEUP_GPIO_LOW);
+	if (idle_level == 0)
+	{
+		esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown(1ULL << KEY_GPIO, ESP_GPIO_WAKEUP_GPIO_HIGH);
+	}
+	else
+	{
+		esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown(1ULL << KEY_GPIO, ESP_GPIO_WAKEUP_GPIO_LOW);
+	}
 	ESP_LOGI("KEY", "GPIO%d 入睡电平=%d，唤醒电平=%d", KEY_GPIO, idle_level, 1 - idle_level);
 }
 

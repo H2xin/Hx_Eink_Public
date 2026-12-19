@@ -366,6 +366,7 @@ static esp_err_t HTTP_Schedule_Get_callback(httpd_req_t *request)
 	char response[80];
 	const char *enabled = "false";
 	const char *random = "false";
+	const char *shake = "false";
 
 	NVS_Get_Album_Schedule(&schedule);
 	if (schedule.enabled == 1)
@@ -376,8 +377,12 @@ static esp_err_t HTTP_Schedule_Get_callback(httpd_req_t *request)
 	{
 		random = "true";
 	}
+	if (schedule.shake_enabled == 1)
+	{
+		shake = "true";
+	}
 	snprintf(response, sizeof(response), "{\"enabled\":%s,\"minutes\":%" PRIu32 ",\"random\":%s,\"shakeEnabled\":%s}",
-		enabled, schedule.minutes, random, schedule.shake_enabled == 1 ? "true" : "false");
+		enabled, schedule.minutes, random, shake);
 	return HTTP_Send_JSON(request, "200 OK", response);
 }
 
