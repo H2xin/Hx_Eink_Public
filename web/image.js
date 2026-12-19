@@ -79,7 +79,7 @@ export function adjustPixels(rgba, brightness, contrast, saturation) {
 }
 
 // RGB 六色匹配及 Floyd–Steinberg 误差扩散，默认 100% 保留完整渐变层次。
-export function quantizePixels(rgba, dither, strength = 1) {
+export function quantizePixels(rgba, dither, strength = 1, portrait = false) {
 	const count = PANEL_WIDTH * PANEL_HEIGHT;
 	const preview = new Uint8ClampedArray(count * 4);
 	const codes = new Uint8Array(count);
@@ -90,7 +90,15 @@ export function quantizePixels(rgba, dither, strength = 1) {
 	let row = new Float32Array((PANEL_WIDTH + 2) * 3);
 	let next = new Float32Array(row.length);
 	for (let y = 0; y < PANEL_HEIGHT; y++) {
-		for (let x = 0; x < PANEL_WIDTH; x++) {
+		// 人像逐行反向扩散，减轻平滑区域的单向纹路。
+		let direction = 1;
+		let x = 0;
+		if (portrait === true && useDither && y % 2 === 1) {
+			direction = -1;
+			x = PANEL_WIDTH - 1;
+		}
+		const step = direction * 3;
+		for (; x >= 0 && x < PANEL_WIDTH; x += direction) {
 			const i = y * PANEL_WIDTH + x;
 			const offset = (x + 1) * 3;
 			const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
@@ -100,28 +108,48 @@ export function quantizePixels(rgba, dither, strength = 1) {
 			if (useDither) {
 				const spread = Math.max(r, g, b) - Math.min(r, g, b);
 				const gray = 1 - ramp(spread, 2, 12);
+				// 亮部即使带一点暖调也不许彩墨参与，否则白和浅灰会被绿墨点脏。
+				const light = ramp(luma(r, g, b), 195, 35) * (1 - ramp(spread, 25, 45));
+				let pale = Math.max(gray, light);
+				let skin = 0;
+				if (portrait === true) {
+					// 浅暖色保留红黄墨，近灰背景仍走黑白轴。深色只抬起接近墨黑的层次。
+					const tone = luma(r, g, b);
+					skin = ramp(r - g, 5, 15) * ramp(g - b, -5, 10)
+						* ramp(tone, 38, 42) * ramp(252 - tone, 0, 22);
+					const shadow = ramp(51 - tone, 0, 20) * ramp(42 - spread, 0, 18);
+					pale = Math.max(gray, shadow, light * (1 - skin));
+					const lift = 14 * ramp(tone, 0, 18) * ramp(85 - tone, 0, 57);
+					for (let c = 0; c < 3; c++) {
+						target[c] += lift;
+					}
+				}
+				// 绿色系少让黄墨参与，否则绿与黄混出橄榄色的黄绿。
+				const leaf = ramp(g - Math.max(r, b), 8, 30);
 				const warm = ramp(r - g, 7, 20) * ramp(g - b, 3, 12);
 				const purple = magentaBlend(r - g, b - g);
 				const cyan = ramp(Math.min(g - r, b - r), 15, 40) * ramp(Math.min(g, b), 85, 60)
 					* ramp((g - r) / Math.max(1, b - r), 0.6, 0.3);
-				// 最大 RGB 距离为 3 × 255²。纯灰排除彩墨；暖肤色只抑制蓝、绿，边缘逐渐放开。
+				// 最大 RGB 距离为 3 × 255²。纯灰和亮部排除彩墨；暖肤色只抑制蓝、绿，边缘逐渐放开。
 				const exclude = 3 * 255 ** 2 + 1;
 				const purplePenalty = Math.max(0, 2 * purple - 1) * 39200;
-				penalty[2] = gray * exclude + purplePenalty;
-				penalty[3] = gray * exclude;
-				penalty[4] = Math.max(gray, warm) * exclude;
-				penalty[5] = penalty[4] + purplePenalty;
-				if (gray > 0) {
-					const white = ramp(luma(r, g, b), blackLuma, whiteLuma - blackLuma);
+				penalty[2] = pale * exclude + purplePenalty + leaf * 60000;
+				penalty[3] = pale * exclude + leaf * exclude;
+				penalty[4] = Math.max(pale, warm, skin) * exclude + leaf * 60000;
+				penalty[5] = Math.max(pale, warm, skin) * exclude + purplePenalty;
+				if (pale > 0) {
+					const white = ramp(luma(target[0], target[1], target[2]), blackLuma, whiteLuma - blackLuma);
 					for (let c = 0; c < 3; c++) {
-						const neutral = blackInk[c] + white * (whiteInk[c] - blackInk[c]);
-						target[c] += gray * (neutral - target[c]);
+						const base = blackInk[c] + white * (whiteInk[c] - blackInk[c]);
+						target[c] += pale * (base - target[c]);
 					}
 				}
 				if (purple > 0) fitInkPair(target, magentaInks, purple);
 				if (cyan > 0) fitInkPair(target, cyanInks, cyan);
+				// 饱和色保留少量越界误差，避免每步截断后颜色向灰色偏移。
+				const margin = 32;
 				for (let c = 0; c < 3; c++) {
-					target[c] = Math.max(0, Math.min(255, target[c] + row[offset + c]));
+					target[c] = Math.max(-margin, Math.min(255 + margin, target[c] + row[offset + c]));
 				}
 			}
 			let selected = 0;
@@ -142,10 +170,10 @@ export function quantizePixels(rgba, dither, strength = 1) {
 				if (useDither) {
 					const j = offset + c;
 					const error = (target[c] - ink[c]) * strength / 16;
-					row[j + 3] += error * 7;
-					next[j - 3] += error * 3;
+					row[j + step] += error * 7;
+					next[j - step] += error * 3;
 					next[j] += error * 5;
-					next[j + 3] += error;
+					next[j + step] += error;
 				}
 			}
 			preview[i * 4 + 3] = 255;
@@ -156,6 +184,56 @@ export function quantizePixels(rgba, dither, strength = 1) {
 		next.fill(0);
 	}
 	return {preview, codes};
+}
+
+// 六色人像预设：量化前只平滑局部色度，保留亮度、五官边缘与发丝。
+export function denoisePortraitChroma(rgba) {
+	const width = PANEL_WIDTH;
+	const count = width * PANEL_HEIGHT;
+	const light = new Float32Array(count);
+	const filtered = rgba.slice();
+	for (let i = 0; i < count; i++) {
+		const offset = i * 4;
+		light[i] = luma(rgba[offset], rgba[offset + 1], rgba[offset + 2]);
+	}
+	for (let y = 1; y < PANEL_HEIGHT - 1; y++) {
+		for (let x = 1; x < width - 1; x++) {
+			const i = y * width + x;
+			const offset = i * 4;
+			const r = rgba[offset], g = rgba[offset + 1], b = rgba[offset + 2];
+			const tone = light[i];
+			// 权重优先覆盖暖肤色中间调，避开高饱和唇色与深色区域。
+			const warm = ramp(r - g, 6, 13) * ramp(g - b, 1, 8) * ramp(54 - (r - g), 0, 20);
+			const midtone = ramp(tone, 58, 46) * ramp(246 - tone, 0, 22);
+			if (warm * midtone === 0) continue;
+
+			let totalWeight = 0;
+			let redShift = 0, blueShift = 0;
+			let edge = 0;
+			for (let dy = -1; dy <= 1; dy++) {
+				for (let dx = -1; dx <= 1; dx++) {
+					if (dx === 0 && dy === 0) continue;
+					const neighbor = i + dy * width + dx;
+					const sample = neighbor * 4;
+					const lightDelta = light[neighbor] - tone;
+					edge = Math.max(edge, Math.abs(lightDelta));
+					const redDelta = rgba[sample] - r - lightDelta;
+					const blueDelta = rgba[sample + 2] - b - lightDelta;
+					const weight = ramp(1 - Math.abs(lightDelta) / 22, 0, 1)
+						* ramp(1 - Math.max(Math.abs(redDelta), Math.abs(blueDelta)) / 28, 0, 1);
+					totalWeight += weight;
+					redShift += weight * redDelta;
+					blueShift += weight * blueDelta;
+				}
+			}
+			// 遇到明显亮度边缘时停止平滑。用绿通道抵消红蓝调整对亮度的影响。
+			const mix = 0.8 * warm * midtone * ramp(31 - edge, 0, 17) / (totalWeight + 1);
+			filtered[offset] = r + mix * redShift;
+			filtered[offset + 1] = g - mix * (0.2126 * redShift + 0.0722 * blueShift) / 0.7152;
+			filtered[offset + 2] = b + mix * blueShift;
+		}
+	}
+	return filtered;
 }
 
 // 保持已验证的 720 像素行宽：从右下向左上扫描，高四位像素先发送。

@@ -1,4 +1,4 @@
-import {PANEL_WIDTH, PANEL_HEIGHT, adjustPixels, quantizePixels, packFrame, unpackFrame, encodeFrame} from './image.js';
+import {PANEL_WIDTH, PANEL_HEIGHT, adjustPixels, denoisePortraitChroma, quantizePixels, packFrame, unpackFrame, encodeFrame} from './image.js';
 
 const fileInput = document.querySelector('#file');
 const imageButtons = [...document.querySelectorAll('#choose-preview, #replace-image')];
@@ -11,6 +11,7 @@ const editorTabs = [...document.querySelectorAll('#editor-tabs [role="tab"]')];
 const imageMessage = document.querySelector('#image-message');
 const fitInput = document.querySelector('#fit');
 const orientationInput = document.querySelector('#orientation');
+const portraitToneInput = document.querySelector('#portrait-tone');
 const ditherInput = document.querySelector('#dither');
 const ditherStrengthInput = document.querySelector('#dither-strength');
 const zoomInput = document.querySelector('#zoom');
@@ -106,7 +107,7 @@ function updateControls() {
 		button.disabled = editing;
 	}
 	compositionButton.disabled = sourceImage === null || editing;
-	for (const control of [orientationInput, fitInput, ditherInput, zoomInput, rotationInput, rotateLeftButton,
+	for (const control of [orientationInput, fitInput, ditherInput, portraitToneInput, zoomInput, rotationInput, rotateLeftButton,
 		rotateRightButton, resetButton, brightnessInput, contrastInput, saturationInput, resetTonesButton]) {
 		control.disabled = sourceImage === null || editing;
 	}
@@ -557,7 +558,11 @@ function renderPreview() {
 	}
 	const input = context.getImageData(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
 	const strength = Number(ditherStrengthInput.value) / 100;
-	const result = quantizePixels(input.data, ditherInput.checked, strength);
+	let sourcePixels = input.data;
+	if (portraitToneInput.checked === true) {
+		sourcePixels = denoisePortraitChroma(sourcePixels);
+	}
+	const result = quantizePixels(sourcePixels, ditherInput.checked, strength, portraitToneInput.checked);
 	if (ditherInput.checked && strength > 0) {
 		softenPreview(result.preview);
 	}
@@ -598,6 +603,7 @@ function resetTransform() {
 }
 
 function resetTones() {
+	portraitToneInput.checked = false;
 	brightnessInput.value = 0;
 	contrastInput.value = 100;
 	saturationInput.value = 100;
@@ -777,7 +783,7 @@ orientationInput.addEventListener('change', () => {
 	renderPreview();
 });
 
-for (const control of [fitInput, ditherInput]) {
+for (const control of [fitInput, ditherInput, portraitToneInput]) {
 	control.addEventListener('change', () => {
 		if (sourceImage !== null) {
 			renderPreview();
