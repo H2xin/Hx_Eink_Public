@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="620" height="54" viewBox="0 0 620 54" role="img" aria-labelledby="title">
+  <title id="title">Slim 系列使用独立的硬件和固件。注意，3.7 Slim 需使用配备 8 MB Flash 的 ESP32-C3。</title>
+  <g fill="#ff0000" font-family="system-ui, sans-serif" font-size="17" font-weight="700">
+    <text x="0" y="18">Slim 系列使用独立的硬件和固件。</text>
+    <text x="0" y="45">注意，3.7 Slim 需使用配备 8 MB Flash 的 ESP32-C3。</text>
+  </g>
+</svg>
