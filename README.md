@@ -6,6 +6,8 @@ Hx_Eink 是一款基于 ESP32-C3 和鱼鹰光电六色墨水屏的 DIY 电子相
 
 手机连上设备热点，打开浏览器就能换图。照片在手机上处理，不用装 App，也不用联网。
 
+[嘉立创开源工程](https://oshwhub.com/hb_xin/project_ozpgzgwc) · [下载制作指南（7z）](https://github.com/H2xin/Hx_Eink_Public/releases/latest/download/Hx_Eink_Guide.7z) · [外壳与面板图纸](3D/README.md)
+
 ![Hx_Eink 相框和挂件实拍](https://image.lceda.cn/pullimage/jYRF60pmYrW2PJUr6KvwccPlyzLBItpMCRYDL3Yj.jpeg)
 
 ### 主要功能
@@ -74,7 +76,7 @@ USB 版点「更新墨水屏」。基础版电池先选相册编号，再点「�
 
 ### 制作指南与固件烧录
 
-配套的 **Hx_Eink_制作指南.html** 单独提供。先按 PCB 和屏幕型号选择版本，查看物料清单和装配图，再用内置的网页烧录器写入固件。自行编译基础版可直接看下方「开发环境」。
+在[嘉立创开源工程](https://oshwhub.com/hb_xin/project_ozpgzgwc)中选择对应的 PCB。解压制作指南，用 Chrome 或 Edge 打开 **Hx_Eink_制作指南.html**，即可查看物料清单、装配图并烧录固件。
 
 ![制作指南首页](https://image.lceda.cn/pullimage/fHHWzFBYDLbO7bNjS0CeKPje4IbRt8RW9Ua0Slok.png)
 
